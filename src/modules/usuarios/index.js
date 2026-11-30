@@ -1,4 +1,5 @@
 import { initializeApp, deleteApp } from 'firebase/app'
+import { createSortableHead } from '../../shared/components/SortableHead.js'
 import { getAuth, createUserWithEmailAndPassword } from 'firebase/auth'
 import { collection, doc, setDoc, updateDoc, onSnapshot, serverTimestamp } from 'firebase/firestore'
 import { db, firebaseConfig } from '../../firebase.js'
@@ -222,18 +223,33 @@ export function render(container) {
     return
   }
 
+  let users = []
+  const sortHead = createSortableHead([
+    { key: 'nome',   label: 'Nome' },
+    { key: 'email',  label: 'E-mail' },
+    { key: 'perfil', label: 'Perfil' },
+    { key: 'genero', label: 'Gênero' },
+    { key: 'status', label: 'Status' },
+    { key: null,     label: 'Ações', cls: 'col-actions' },
+  ], {
+    initialCol: 'nome',
+    initialDir: 'asc',
+    sortValue: (u, key) => {
+      switch (key) {
+        case 'nome':   return u.name || ''
+        case 'email':  return u.email || ''
+        case 'perfil': return u.role === 'master' ? 'Master' : 'Funcionária'
+        case 'genero': return u.genero || ''
+        case 'status': return u.active ? 0 : 1
+        default:       return ''
+      }
+    },
+    onSort: () => draw(),
+  })
+
   const tbody = document.createElement('tbody')
   const table = el('table', { class: 'data-table' },
-    el('thead', {},
-      el('tr', {},
-        el('th', {}, 'Nome'),
-        el('th', {}, 'E-mail'),
-        el('th', {}, 'Perfil'),
-        el('th', {}, 'Gênero'),
-        el('th', {}, 'Status'),
-        el('th', { class: 'col-actions' }, 'Ações'),
-      )
-    ),
+    el('thead', {}, el('tr', {}, ...sortHead.ths)),
     tbody
   )
 
@@ -245,12 +261,8 @@ export function render(container) {
     el('div', { class: 'table-wrapper' }, table),
   )
 
-  const unsub = onSnapshot(collection(db, 'users'), snap => {
-    const users = snap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
-
-    const rows = users.map(u => {
+  function draw() {
+    const rows = sortHead.sort(users).map(u => {
       const isSelf = u.role === 'master'
       const statusBadge = el('span', {
         class: `badge ${u.active ? 'badge-pj' : ''}`,
@@ -313,6 +325,11 @@ export function render(container) {
     })
 
     tbody.replaceChildren(...rows)
+  }
+
+  const unsub = onSnapshot(collection(db, 'users'), snap => {
+    users = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+    draw()
   })
 
   return () => unsub()

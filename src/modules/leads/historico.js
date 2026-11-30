@@ -1,4 +1,5 @@
 import { el, mount } from '../../shared/utils/dom.js'
+import { createSortableHead } from '../../shared/components/SortableHead.js'
 import { toolbarCard, toolbarMeta, searchWithIcon } from '../../shared/components/ToolbarCard.js'
 import { createPeriodoPicker } from '../../shared/components/PeriodoPicker.js'
 import { presetRange, isoLocal } from '../../shared/utils/periodo.js'
@@ -61,12 +62,36 @@ export function renderLeadsHistorico(container, leads) {
   const kpisWrap = el('div', {})
   const kpis = buildKpisPorCanal(kpisWrap, [], { totalLabel: 'Total no período' })
 
+  const sortHead = createSortableHead([
+    { key: 'data',       label: 'Data' },
+    { key: 'canal',      label: 'Canal' },
+    { key: 'nome',       label: 'Nome/Telefone' },
+    { key: 'status',     label: 'Status' },
+    { key: 'motivo',     label: 'Motivo' },
+    { key: 'nota',       label: 'Nota' },
+    { key: 'tentativas', label: 'Tentativas' },
+    { key: null,         label: '' },
+  ], {
+    initialCol: 'data',
+    initialDir: 'desc',
+    sortValue: (l, key) => {
+      switch (key) {
+        case 'data':       return toDate(l.updatedAt || l.createdAt)?.getTime() || 0
+        case 'canal':      return canalDoLead(l) || ''
+        case 'nome':       return nomeExibicao(l) || ''
+        case 'status':     return (STATUS_META[l.status] || STATUS_META.novo).label
+        case 'motivo':     return l.discardReason ? (DISCARD_REASON_META[l.discardReason] || l.discardReason) : ''
+        case 'nota':       return l.discardNote || ''
+        case 'tentativas': return l.notes?.length || 0
+        default:           return ''
+      }
+    },
+    onSort: () => refresh(),
+  })
+
   const tbody = document.createElement('tbody')
   const table = el('table', { class: 'data-table' },
-    el('thead', {}, el('tr', {},
-      el('th', {}, 'Data'), el('th', {}, 'Canal'), el('th', {}, 'Nome/Telefone'), el('th', {}, 'Status'),
-      el('th', {}, 'Motivo'), el('th', {}, 'Nota'), el('th', {}, 'Tentativas'), el('th', {}, ''),
-    )),
+    el('thead', {}, el('tr', {}, ...sortHead.ths)),
     tbody,
   )
   const tableWrap = el('div', { class: 'table-wrapper' }, table)
@@ -85,7 +110,7 @@ export function renderLeadsHistorico(container, leads) {
       }
       return true
     })
-    filtrados.sort((a, b) => (toDate(b.updatedAt)?.getTime() || 0) - (toDate(a.updatedAt)?.getTime() || 0))
+    filtrados = sortHead.sort(filtrados)
 
     countBadge.textContent = `${filtrados.length} lead${filtrados.length === 1 ? '' : 's'}`
 

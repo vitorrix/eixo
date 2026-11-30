@@ -6,6 +6,7 @@ import { toolbarCard } from '../../shared/components/ToolbarCard.js'
 import { toastSuccess, toastError } from '../../shared/components/Toast.js'
 import { createAutocomplete } from '../../shared/components/Autocomplete.js'
 import { tornarLinhaClicavel } from '../../shared/components/DetalhesModal.js'
+import { createSortableHead } from '../../shared/components/SortableHead.js'
 import { isoLocal } from '../../shared/utils/periodo.js'
 import { createAcerto, updateAcerto, getLancamentoDoAcerto, deleteAcerto, calcularAcerto, taxaDoTrecho, trechosDasEntregasDoDia } from './service.js'
 
@@ -66,13 +67,35 @@ export function renderMotoboy(container, acertos, { fornecedores, operacoes }) {
     return f ? rotuloFornecedor(f) : ''
   }
 
+  const sortHead = createSortableHead([
+    { key: 'data',       label: 'Data' },
+    { key: 'motoboy',    label: 'Motoboy' },
+    { key: 'trechos',    label: 'Trechos' },
+    { key: 'km',         label: 'Km',    cls: 'th-money' },
+    { key: 'extras',     label: 'Extras', cls: 'th-money' },
+    { key: 'total',      label: 'Total', cls: 'th-money' },
+    { key: 'financeiro', label: 'Financeiro' },
+  ], {
+    initialCol: 'data',
+    initialDir: 'desc',
+    sortValue: (a, key) => {
+      switch (key) {
+        case 'data':       return a.data || ''
+        case 'motoboy':    return a.motoboy || ''
+        case 'trechos':    return a.trechos?.length || 0
+        case 'km':         return a.totalKm || 0
+        case 'extras':     return a.totalExtras || 0
+        case 'total':      return a.total || 0
+        case 'financeiro': return a.lancamentoNumero || 0
+        default:           return ''
+      }
+    },
+    onSort: () => renderRows(),
+  })
+
   const tbody = document.createElement('tbody')
   const table = el('table', { class: 'data-table' },
-    el('thead', {}, el('tr', {},
-      el('th', {}, 'Data'), el('th', {}, 'Motoboy'), el('th', {}, 'Trechos'),
-      el('th', { class: 'th-money' }, 'Km'), el('th', { class: 'th-money' }, 'Extras'),
-      el('th', { class: 'th-money' }, 'Total'), el('th', {}, 'Financeiro'),
-    )),
+    el('thead', {}, el('tr', {}, ...sortHead.ths)),
     tbody,
   )
   const tableWrap = el('div', { class: 'table-wrapper' }, table)
@@ -82,7 +105,7 @@ export function renderMotoboy(container, acertos, { fornecedores, operacoes }) {
   function renderRows() {
     tableWrap.style.display = lista.length ? '' : 'none'
     emptyState.style.display = lista.length ? 'none' : ''
-    tbody.replaceChildren(...lista.map(a => {
+    tbody.replaceChildren(...sortHead.sort(lista).map(a => {
       const row = el('tr', {},
         el('td', { class: 'td-date' }, shortDate(a.data)),
         el('td', {}, a.motoboy || '—'),

@@ -1,4 +1,5 @@
 import { collection, getDocs } from 'firebase/firestore'
+import { createSortableHead } from '../../shared/components/SortableHead.js'
 import { db } from '../../firebase.js'
 import { el, mount } from '../../shared/utils/dom.js'
 import { brl, fullDate } from '../../shared/utils/formatters.js'
@@ -8,17 +9,6 @@ import { getEmpresa } from '../configuracoes/service.js'
 import { subscribeClientes } from '../clientes/service.js'
 
 const PAGE_SIZE_OPTIONS = [20, 50, 100]
-
-// "Mais recentes" (dataConfirmacao desc) é o default — é como o relatório
-// do sistema anterior já vinha ordenado, mantendo a leitura que o Vitor já
-// conhece do E-gestor de origem.
-const SORT_OPTIONS = [
-  { key: 'recentes', label: 'Mais recentes' },
-  { key: 'antigas',  label: 'Mais antigas' },
-  { key: 'maior',    label: 'Maior valor' },
-  { key: 'menor',    label: 'Menor valor' },
-  { key: 'cliente',  label: 'Cliente A-Z' },
-]
 
 function filterGroup(labelText, widgetEl) {
   return el('div', { class: 'busca-filter-group' },
@@ -32,18 +22,6 @@ function kpiCard(label, value, cls) {
     el('div', { class: 'pedido-stat-label' }, label),
     el('div', { class: `pedido-stat-value ${cls || ''}` }, value),
   )
-}
-
-function sortList(list, sort) {
-  const copy = [...list]
-  switch (sort) {
-    case 'antigas': copy.sort((a, b) => (a.dataConfirmacao || '').localeCompare(b.dataConfirmacao || '')); break
-    case 'maior':   copy.sort((a, b) => (b.totalVenda || 0) - (a.totalVenda || 0)); break
-    case 'menor':   copy.sort((a, b) => (a.totalVenda || 0) - (b.totalVenda || 0)); break
-    case 'cliente': copy.sort((a, b) => (a.cliente || '').localeCompare(b.cliente || '', 'pt-BR')); break
-    default:        copy.sort((a, b) => (b.dataConfirmacao || '').localeCompare(a.dataConfirmacao || ''))
-  }
-  return copy
 }
 
 // Histórico de vendas importado do sistema anterior (E-gestor) — só consulta
@@ -69,29 +47,41 @@ function _init(container) {
   })
   const deInp  = el('input', { type: 'date', class: 'field-select', autocomplete: 'off' })
   const ateInp = el('input', { type: 'date', class: 'field-select', autocomplete: 'off' })
-  const sortSel = el('select', { class: 'field-select' },
-    ...SORT_OPTIONS.map(o => el('option', { value: o.key }, o.label)))
-
   const filtersRow = el('div', { class: 'busca-filters-row' },
     filterGroup('De', deInp),
     filterGroup('Até', ateInp),
-    filterGroup('Ordenar por', sortSel),
   )
 
   const statsRow = el('div', { class: 'pedidos-stats hidden' })
 
+  // "Mais recentes" (data desc) é o padrão — é como o relatório do sistema
+  // anterior já vinha ordenado, mantendo a leitura que o Vitor já conhece.
+  const sortHead = createSortableHead([
+    { key: 'data',      label: 'Data' },
+    { key: 'cliente',   label: 'Cliente' },
+    { key: 'produtos',  label: 'Produtos' },
+    { key: 'pagamento', label: 'Pagamento' },
+    { key: 'valor',     label: 'Valor', cls: 'th-money' },
+    { key: null,        label: '', cls: 'col-actions' },
+  ], {
+    initialCol: 'data',
+    initialDir: 'desc',
+    sortValue: (v, key) => {
+      switch (key) {
+        case 'data':      return v.dataConfirmacao || v.dataCriacao || ''
+        case 'cliente':   return v.cliente || ''
+        case 'produtos':  return (v.itens || []).map(it => it.produto).filter(Boolean).join(', ')
+        case 'pagamento': return v.formaPagamento || ''
+        case 'valor':     return v.totalVenda || 0
+        default:          return ''
+      }
+    },
+    onSort: () => resetPageAndRefresh(),
+  })
+
   const tbody = document.createElement('tbody')
   const table = el('table', { class: 'data-table' },
-    el('thead', {},
-      el('tr', {},
-        el('th', {}, 'Data'),
-        el('th', {}, 'Cliente'),
-        el('th', {}, 'Produtos'),
-        el('th', {}, 'Pagamento'),
-        el('th', { class: 'th-money' }, 'Valor'),
-        el('th', { class: 'col-actions' }, ''),
-      )
-    ),
+    el('thead', {}, el('tr', {}, ...sortHead.ths)),
     tbody
   )
   const tableWrap = el('div', { class: 'table-wrapper hidden' }, table)
@@ -127,7 +117,7 @@ function _init(container) {
       if (ate && v.dataConfirmacao > ate) return false
       return true
     })
-    return sortList(list, sortSel.value)
+    return sortHead.sort(list)
   }
 
   function resetPageAndRefresh() { currentPage = 1; refresh() }
@@ -204,7 +194,6 @@ function _init(container) {
   buscaInp.addEventListener('input', resetPageAndRefresh)
   deInp.addEventListener('change', resetPageAndRefresh)
   ateInp.addEventListener('change', resetPageAndRefresh)
-  sortSel.addEventListener('change', resetPageAndRefresh)
 
   async function carregar() {
     try {

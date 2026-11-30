@@ -1,4 +1,5 @@
 import { el, mount } from '../../shared/utils/dom.js'
+import { createSortableHead } from '../../shared/components/SortableHead.js'
 import { brl, toNumero } from '../../shared/utils/formatters.js'
 import { subscribeVendas } from '../vendas/service.js'
 import { subscribeCompras } from '../compras/service.js'
@@ -99,23 +100,64 @@ function buildRelatorio(vendas, compras, produtos, periodo) {
     })
   })
 
-  let gQtd = 0, gVenda = 0, gCusto = 0
-
-  // Categorias ordenadas por venda total desc (curva ABC).
+  // Categorias e produtos; a ordem é decidida por sortHead (padrão: venda
+  // desc = curva ABC) e vale pros produtos dentro de cada categoria e pras
+  // categorias entre si (pelo subtotal da mesma coluna).
   const categorias = [...porCategoria.entries()]
     .map(([cat, prodsMap]) => {
-      const produtosLista = [...prodsMap.values()].sort((a, b) => b.venda - a.venda)
+      const produtosLista = [...prodsMap.values()]
       const vendaCat = produtosLista.reduce((s, p) => s + p.venda, 0)
       const custoCat = produtosLista.reduce((s, p) => s + p.custo, 0)
       const qtdCat = produtosLista.reduce((s, p) => s + p.quantidade, 0)
+      produtosLista.forEach(p => { p.mix = vendaCat > 0 ? (p.venda / vendaCat) * 100 : 0 })
       return { cat, produtosLista, vendaCat, custoCat, qtdCat }
     })
-    .sort((a, b) => b.vendaCat - a.vendaCat)
+
+  const gQtd = categorias.reduce((s, c) => s + c.qtdCat, 0)
+  const gVenda = categorias.reduce((s, c) => s + c.vendaCat, 0)
+  const gCusto = categorias.reduce((s, c) => s + c.custoCat, 0)
+
+  const markupNum = (lucro, custo) => (custo > 0 ? (lucro / custo) * 100 : -1)
+  // Mesma função serve pro produto e pra categoria (pelos totais dela).
+  const sortHead = createSortableHead([
+    { key: 'produto', label: 'Produto' },
+    { key: 'qtd',     label: 'Qtd',          cls: 'th-money' },
+    { key: 'preco',   label: 'Preço médio',  cls: 'th-money' },
+    { key: 'venda',   label: 'Venda Total',  cls: 'th-money' },
+    { key: 'custo',   label: 'Custo Total',  cls: 'th-money' },
+    { key: 'lucro',   label: 'Lucro',        cls: 'th-money' },
+    { key: 'markup',  label: 'Markup %',     cls: 'th-money' },
+    { key: 'mix',     label: 'Mix %',        cls: 'th-money' },
+  ], {
+    initialCol: 'venda',
+    initialDir: 'desc',
+    sortValue: (x, key) => {
+      const cat = 'produtosLista' in x
+      const nome = cat ? x.cat : x.nome
+      const qtd = cat ? x.qtdCat : x.quantidade
+      const venda = cat ? x.vendaCat : x.venda
+      const custo = cat ? x.custoCat : x.custo
+      switch (key) {
+        case 'produto': return nome || ''
+        case 'qtd':     return qtd
+        case 'preco':   return qtd > 0 ? venda / qtd : 0
+        case 'venda':   return venda
+        case 'custo':   return custo
+        case 'lucro':   return venda - custo
+        case 'markup':  return markupNum(venda - custo, custo)
+        case 'mix':     return cat ? venda : x.mix
+        default:        return ''
+      }
+    },
+    onSort: () => desenhar(),
+  })
 
   const tbody = document.createElement('tbody')
 
-  categorias.forEach(({ cat, produtosLista, vendaCat, custoCat, qtdCat }) => {
-    gQtd += qtdCat; gVenda += vendaCat; gCusto += custoCat
+  function desenhar() {
+  tbody.replaceChildren()
+  sortHead.sort(categorias).forEach(({ cat, produtosLista: lista, vendaCat, custoCat, qtdCat }) => {
+    const produtosLista = sortHead.sort(lista)
 
     tbody.appendChild(el('tr', { class: 'dre-row-bloco' },
       el('td', { colspan: '8' }, cat)
@@ -149,6 +191,19 @@ function buildRelatorio(vendas, compras, produtos, periodo) {
       el('td', { class: 'td-money' }, ''),
     ))
   })
+  const gLucroTotal = gVenda - gCusto
+  tbody.appendChild(el('tr', { class: 'dre-row-final' },
+    el('td', {}, 'TOTAL GERAL'),
+    el('td', { class: 'td-money' }, String(gQtd)),
+    el('td', { class: 'td-money' }, ''),
+    el('td', { class: 'td-money' }, brl(gVenda)),
+    el('td', { class: 'td-money' }, brl(gCusto)),
+    el('td', { class: 'td-money' }, brl(gLucroTotal)),
+    el('td', { class: 'td-money' }, markupStr(gLucroTotal, gCusto)),
+    el('td', { class: 'td-money' }, ''),
+  ))
+  }
+  desenhar()
 
   const gLucro = gVenda - gCusto
   const gMargem = gVenda ? (gLucro / gVenda) * 100 : 0
@@ -165,29 +220,9 @@ function buildRelatorio(vendas, compras, produtos, periodo) {
     return el('div', {}, kpis, el('div', { class: 'empty-state' }, el('p', {}, 'Nenhuma venda no período.')))
   }
 
-  tbody.appendChild(el('tr', { class: 'dre-row-final' },
-    el('td', {}, 'TOTAL GERAL'),
-    el('td', { class: 'td-money' }, String(gQtd)),
-    el('td', { class: 'td-money' }, ''),
-    el('td', { class: 'td-money' }, brl(gVenda)),
-    el('td', { class: 'td-money' }, brl(gCusto)),
-    el('td', { class: 'td-money' }, brl(gLucro)),
-    el('td', { class: 'td-money' }, markupStr(gLucro, gCusto)),
-    el('td', { class: 'td-money' }, ''),
-  ))
-
   const table = el('div', { class: 'table-wrapper' },
     el('table', { class: 'data-table dre-table' },
-      el('thead', {}, el('tr', {},
-        el('th', {}, 'Produto'),
-        el('th', { class: 'th-money' }, 'Qtd'),
-        el('th', { class: 'th-money' }, 'Preço médio'),
-        el('th', { class: 'th-money' }, 'Venda Total'),
-        el('th', { class: 'th-money' }, 'Custo Total'),
-        el('th', { class: 'th-money' }, 'Lucro'),
-        el('th', { class: 'th-money' }, 'Markup %'),
-        el('th', { class: 'th-money' }, 'Mix %'),
-      )),
+      el('thead', {}, el('tr', {}, ...sortHead.ths)),
       tbody
     )
   )

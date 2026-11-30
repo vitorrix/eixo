@@ -1,4 +1,5 @@
 import { collection, query, where, getDocs } from 'firebase/firestore'
+import { createSortableHead } from '../../shared/components/SortableHead.js'
 import { db } from '../../firebase.js'
 import { el, mount } from '../../shared/utils/dom.js'
 import { brl, shortDate, toNumero } from '../../shared/utils/formatters.js'
@@ -79,13 +80,16 @@ function secao(titulo, ...filhos) {
   )
 }
 
-function tabela(cabecalhos, linhas) {
+// Tabela com colunas clicáveis (▲/▼). defs: [{ key, label, cls }] (key null =
+// coluna de ação, sem ordenação); sortValue(item, key) devolve o valor
+// comparável (datas em ISO/millis, valores em número); linha(item) monta o <tr>.
+function tabelaOrdenavel(defs, itens, { sortValue, initialCol, initialDir = 'desc', linha }) {
+  const tbody = el('tbody')
+  const head = createSortableHead(defs, { sortValue, initialCol, initialDir, onSort: () => desenhar() })
+  function desenhar() { tbody.replaceChildren(...head.sort(itens).map(linha)) }
+  desenhar()
   return el('div', { class: 'table-wrapper' },
-    el('table', { class: 'data-table' },
-      el('thead', {}, el('tr', {}, ...cabecalhos.map(([label, cls]) => el('th', { class: cls || '' }, label)))),
-      el('tbody', {}, ...linhas),
-    )
-  )
+    el('table', { class: 'data-table' }, el('thead', {}, el('tr', {}, ...head.ths)), tbody))
 }
 
 // Histórico completo do cliente: cadastro, compras (com recibo de cada uma),
@@ -141,7 +145,7 @@ export function abrirHistoricoCliente(cliente) {
         )
 
         // ── Compras (vendas) ──
-        const linhasCompras = comprasOrdenadas.map(v => {
+        const linhaCompra = v => {
           const reciboBtn = el('button', { type: 'button', class: 'btn btn-sm btn-outline' }, 'Recibo')
           reciboBtn.addEventListener('click', () =>
             abrirReciboDaVenda(v, { empresa, usuariosPorUid, resolverCliente }))
@@ -153,10 +157,19 @@ export function abrirHistoricoCliente(cliente) {
             el('td', { class: 'td-money' }, brl(toNumero(v.valorVenda))),
             el('td', { class: 'col-actions' }, reciboBtn),
           )
-        })
+        }
         const compras = secao(`Compras (${vendas.length})`,
-          linhasCompras.length
-            ? tabela([['Data'], ['Itens'], ['Pagamento'], ['Entrega'], ['Valor', 'th-money'], ['', 'col-actions']], linhasCompras)
+          comprasOrdenadas.length
+            ? tabelaOrdenavel([
+                { key: 'data', label: 'Data' }, { key: 'itens', label: 'Itens' }, { key: 'pgto', label: 'Pagamento' },
+                { key: 'entrega', label: 'Entrega' }, { key: 'valor', label: 'Valor', cls: 'th-money' }, { key: null, label: '', cls: 'col-actions' },
+              ], comprasOrdenadas, {
+                initialCol: 'data', linha: linhaCompra,
+                sortValue: (v, k) => ({
+                  data: millis(v.criadoEm), itens: itensTexto(v), pgto: v.formaPagamento || '',
+                  entrega: ENTREGA_LABEL[v.statusEntrega] || v.statusEntrega || '', valor: toNumero(v.valorVenda),
+                })[k] ?? '',
+              })
             : el('p', { class: 'text-muted' }, 'Nenhuma compra registrada no Eixo.'),
         )
 
@@ -166,28 +179,50 @@ export function abrirHistoricoCliente(cliente) {
           .filter(p => !pedidosComVenda.has(p.id) && p.status !== 'cancelado')
           .sort((a, b) => (b.dataContato || '').localeCompare(a.dataContato || ''))
         const pedidosSecao = emAndamento.length ? secao(`Pedidos em andamento (${emAndamento.length})`,
-          tabela([['Data'], ['Itens'], ['Situação'], ['Valor', 'th-money']], emAndamento.map(p =>
-            el('tr', {},
+          tabelaOrdenavel([
+            { key: 'data', label: 'Data' }, { key: 'itens', label: 'Itens' },
+            { key: 'situacao', label: 'Situação' }, { key: 'valor', label: 'Valor', cls: 'th-money' },
+          ], emAndamento, {
+            initialCol: 'data',
+            sortValue: (p, k) => ({
+              data: p.dataContato || '',
+              itens: (p.produtos || []).map(i => i.nome).filter(Boolean).join(' + '),
+              situacao: PEDIDO_STATUS_LABEL[p.status] || p.status || '',
+              valor: toNumero(p.valorNegociado),
+            })[k] ?? '',
+            linha: p => el('tr', {},
               el('td', { class: 'td-date' }, shortDate(p.dataContato)),
               el('td', { class: 'td-name' }, (p.produtos || []).map(i => i.nome).filter(Boolean).join(' + ') || '—'),
               el('td', {}, PEDIDO_STATUS_LABEL[p.status] || p.status || '—'),
               el('td', { class: 'td-money' }, brl(toNumero(p.valorNegociado))),
-            ))),
+            ),
+          }),
         ) : null
 
         // ── Sistema anterior ──
         const antigas = historicasOrdenadas.length ? secao(`Compras no sistema anterior (${historicasOrdenadas.length})`,
-          tabela([['Data'], ['Itens'], ['Pagamento'], ['Valor', 'th-money'], ['', 'col-actions']], historicasOrdenadas.map(h => {
-            const reciboBtn = el('button', { type: 'button', class: 'btn btn-sm btn-outline' }, 'Recibo')
-            reciboBtn.addEventListener('click', () => abrirReciboHistorico(h, { empresa, cliente }))
-            return el('tr', {},
-              el('td', { class: 'td-date' }, shortDate(h.dataConfirmacao || h.dataCriacao)),
-              el('td', { class: 'td-name' }, (h.itens || []).map(i => i.produto).filter(Boolean).join(', ') || '—'),
-              el('td', {}, h.formaPagamento || '—'),
-              el('td', { class: 'td-money' }, brl(toNumero(h.totalVenda))),
-              el('td', { class: 'col-actions' }, reciboBtn),
-            )
-          })),
+          tabelaOrdenavel([
+            { key: 'data', label: 'Data' }, { key: 'itens', label: 'Itens' }, { key: 'pgto', label: 'Pagamento' },
+            { key: 'valor', label: 'Valor', cls: 'th-money' }, { key: null, label: '', cls: 'col-actions' },
+          ], historicasOrdenadas, {
+            initialCol: 'data',
+            sortValue: (h, k) => ({
+              data: h.dataConfirmacao || h.dataCriacao || '',
+              itens: (h.itens || []).map(i => i.produto).filter(Boolean).join(', '),
+              pgto: h.formaPagamento || '', valor: toNumero(h.totalVenda),
+            })[k] ?? '',
+            linha: h => {
+              const reciboBtn = el('button', { type: 'button', class: 'btn btn-sm btn-outline' }, 'Recibo')
+              reciboBtn.addEventListener('click', () => abrirReciboHistorico(h, { empresa, cliente }))
+              return el('tr', {},
+                el('td', { class: 'td-date' }, shortDate(h.dataConfirmacao || h.dataCriacao)),
+                el('td', { class: 'td-name' }, (h.itens || []).map(i => i.produto).filter(Boolean).join(', ') || '—'),
+                el('td', {}, h.formaPagamento || '—'),
+                el('td', { class: 'td-money' }, brl(toNumero(h.totalVenda))),
+                el('td', { class: 'col-actions' }, reciboBtn),
+              )
+            },
+          }),
         ) : null
 
         const fechar = el('button', { type: 'button', class: 'btn btn-ghost' }, 'Fechar')

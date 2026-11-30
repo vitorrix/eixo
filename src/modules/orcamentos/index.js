@@ -1,4 +1,5 @@
 import { el, mount } from '../../shared/utils/dom.js'
+import { createSortableHead } from '../../shared/components/SortableHead.js'
 import { db } from '../../firebase.js'
 import { collection, getDocs, query, orderBy } from 'firebase/firestore'
 import { createAutocomplete } from '../../shared/components/Autocomplete.js'
@@ -1257,14 +1258,33 @@ function buildHistorico() {
   const searchInp = el('input', { type: 'text', class: 'search-input', placeholder: 'Buscar por cliente ou aparelho...' })
   searchInp.addEventListener('input', () => { busca = searchInp.value.trim().toLowerCase(); renderList() })
 
+  const sortHead = createSortableHead([
+    { key: 'data',      label: 'Data' },
+    { key: 'cliente',   label: 'Cliente' },
+    { key: 'tipo',      label: 'Tipo' },
+    { key: 'aparelhos', label: 'Aparelhos' },
+    { key: 'valor',     label: 'Valor', cls: 'th-money' },
+  ], {
+    initialCol: 'data',
+    initialDir: 'desc',
+    sortValue: (o, key) => {
+      switch (key) {
+        case 'data':      return o.criadoEm?.toMillis?.() || 0
+        case 'cliente':   return o.cliente || ''
+        case 'tipo':      return tipoOrcamentoLabel(o.tipo)
+        case 'aparelhos': return resumoOrcamento(o)
+        case 'valor':     return Number(o.valor) || 0
+        default:          return ''
+      }
+    },
+    onSort: () => renderList(),
+  })
+
   const tbody = document.createElement('tbody')
   const emptyState = el('div', { class: 'empty-state' }, el('p', {}, 'Nenhum orçamento gerado ainda.'))
   const tableWrap = el('div', { class: 'table-wrapper' },
     el('table', { class: 'data-table' },
-      el('thead', {}, el('tr', {},
-        el('th', {}, 'Data'), el('th', {}, 'Cliente'), el('th', {}, 'Tipo'),
-        el('th', {}, 'Aparelhos'), el('th', { class: 'th-money' }, 'Valor'),
-      )),
+      el('thead', {}, el('tr', {}, ...sortHead.ths)),
       tbody,
     )
   )
@@ -1276,7 +1296,7 @@ function buildHistorico() {
       : lista
     tableWrap.style.display = filtrada.length ? '' : 'none'
     emptyState.style.display = filtrada.length ? 'none' : ''
-    filtrada.forEach(o => {
+    sortHead.sort(filtrada).forEach(o => {
       const resumo = resumoOrcamento(o)
       const row = el('tr', { class: 'row-clicavel' },
         el('td', { class: 'td-date' }, dataHoraOrcamento(o.criadoEm)),

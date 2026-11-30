@@ -8,6 +8,27 @@ import { createPeriodoPicker } from '../../shared/components/PeriodoPicker.js'
 import { presetRange } from '../../shared/utils/periodo.js'
 import { dataVenda, vendasNoPeriodo, indexComprasPorPedido, itensComCusto } from './vendasCalc.js'
 
+const ORDENS = [
+  { key: 'data-asc',     label: 'Ordem: data (mais antigas)' },
+  { key: 'data-desc',    label: 'Ordem: data (mais recentes)' },
+  { key: 'cliente',      label: 'Ordem: cliente A–Z' },
+  { key: 'venda-desc',   label: 'Ordem: maior venda' },
+  { key: 'lucro-desc',   label: 'Ordem: maior lucro' },
+  { key: 'lucro-asc',    label: 'Ordem: menor lucro' },
+]
+
+function ordenarVendas(entradas, ordem) {
+  const cmp = {
+    'data-asc':   (a, b) => (dataVenda(a.v) || '').localeCompare(dataVenda(b.v) || ''),
+    'data-desc':  (a, b) => (dataVenda(b.v) || '').localeCompare(dataVenda(a.v) || ''),
+    'cliente':    (a, b) => (a.v.cliente || '').localeCompare(b.v.cliente || '', 'pt-BR', { sensitivity: 'base' }),
+    'venda-desc': (a, b) => b.valorVenda - a.valorVenda,
+    'lucro-desc': (a, b) => b.lucroVenda - a.lucroVenda,
+    'lucro-asc':  (a, b) => a.lucroVenda - b.lucroVenda,
+  }[ordem]
+  return cmp ? [...entradas].sort(cmp) : entradas
+}
+
 export function renderVendasDetalhadas(container) {
   mount(container, el('div', { class: 'loading' }, 'Carregando vendas...'))
   return _init(container)
@@ -19,6 +40,7 @@ function _init(container) {
   let produtos = []
   let periodo = presetRange('este-mes')
   let rendered = false
+  let ordem = 'data-asc'
 
   const picker = createPeriodoPicker({
     initialPreset: 'este-mes',
@@ -29,14 +51,20 @@ function _init(container) {
 
   function update() {
     if (!rendered) return
-    reportWrap.replaceChildren(buildRelatorio(vendas, compras, produtos, periodo))
+    reportWrap.replaceChildren(buildRelatorio(vendas, compras, produtos, periodo, ordem))
   }
+
+  // Cada venda é um bloco (não uma linha), então a ordenação fica aqui na
+  // barra de cima — que não vai pra impressão — em vez de cabeçalho de coluna.
+  const ordemSel = el('select', { class: 'field-select', title: 'Ordenar vendas por' },
+    ...ORDENS.map(o => el('option', { value: o.key }, o.label)))
+  ordemSel.addEventListener('change', () => { ordem = ordemSel.value; update() })
 
   function renderScreen() {
     if (rendered) return
     rendered = true
     mount(container,
-      el('div', { class: 'relatorio-toolbar' }, picker.el),
+      el('div', { class: 'relatorio-toolbar' }, picker.el, ordemSel),
       reportWrap
     )
     update()
@@ -62,7 +90,7 @@ function _init(container) {
   return () => { unsubVendas?.(); unsubCompras?.(); unsubProdutos?.() }
 }
 
-function buildRelatorio(vendas, compras, produtos, periodo) {
+function buildRelatorio(vendas, compras, produtos, periodo, ordem) {
   const comprasPorPedido = indexComprasPorPedido(compras)
   const produtosPorId = new Map(produtos.map(p => [p.id, p]))
   const vendasMes = vendasNoPeriodo(vendas, periodo.de, periodo.ate)
@@ -70,11 +98,14 @@ function buildRelatorio(vendas, compras, produtos, periodo) {
   let totUnidades = 0, totCusto = 0, totVenda = 0
   const cards = []
 
-  vendasMes.forEach(v => {
+  const entradas = vendasMes.map(v => {
     const itens = itensComCusto(v, comprasPorPedido, produtosPorId)
     const custoVenda = itens.reduce((s, it) => s + toNumero(it.custo), 0)
     const valorVenda = itens.reduce((s, it) => s + toNumero(it.venda), 0)
-    const lucroVenda = valorVenda - custoVenda
+    return { v, itens, custoVenda, valorVenda, lucroVenda: valorVenda - custoVenda }
+  })
+
+  ordenarVendas(entradas, ordem).forEach(({ v, itens, custoVenda, valorVenda, lucroVenda }) => {
     totUnidades += itens.reduce((s, it) => s + (it.quantidade || 1), 0)
     totCusto += custoVenda
     totVenda += valorVenda
