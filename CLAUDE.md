@@ -74,6 +74,9 @@ Segurança declarada no servidor — não confiar só no JS. Toda coleção tem 
 
 **Atenção:** Regras com `get()` no `hasPermission()` são **incompatíveis** com `getCountFromServer` (aggregation queries) — usar apenas `onSnapshot` com `query`.
 
+## Regra de UI — toda tabela/lista nasce ordenável
+Toda tela, aba, relatório ou modal novo que mostre **tabela de registros** deve usar `createSortableHead` (`src/shared/components/SortableHead.js`), com **todas as colunas de dados clicáveis** (texto, data, valor, status). Só a coluna de Ações fica sem ordenação (`key: null`). Defina `initialCol`/`initialDir` com o padrão que faz sentido (data mais recente, nome A–Z…) e converta datas e valores para número/ISO em `sortValue` (nunca ordenar texto "DD/MM" ou "R$ 1.000,00"). Exceções: demonstrativos de estrutura fixa (DRE, Fluxo de Caixa) — as linhas têm ordem própria.
+
 ## Paleta de cores
 | Token | Hex | Uso |
 |---|---|---|
@@ -86,6 +89,7 @@ Segurança declarada no servidor — não confiar só no JS. Toda coleção tem 
 - `utils/formatters.js` — `brl()` (moeda), `shortDate()` (DD/MM), etc.
 - `utils/validators.js` — validações de formulário
 - `utils/cep.js` — consulta de CEP via API
+- `components/SortableHead.js` — `createSortableHead(defs, { sortValue, initialCol, initialDir, onSort })`: cabeçalho com colunas clicáveis (▲/▼) + `sort(lista)`. Exemplo de uso: `modules/tarefas/list.js`
 - `components/Modal.js` — modal genérico (`openModal`, `openConfirm`)
 - `components/Toast.js` — `toastSuccess()`, `toastError()`
 - `components/CotacaoDolar.js` — cotação do dólar em tempo real (sidebar footer)

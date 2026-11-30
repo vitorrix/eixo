@@ -7,6 +7,7 @@ import { toolbarCard, searchWithIcon } from '../../shared/components/ToolbarCard
 import { toastSuccess, toastError } from '../../shared/components/Toast.js'
 import { createAutocomplete } from '../../shared/components/Autocomplete.js'
 import { tornarLinhaClicavel } from '../../shared/components/DetalhesModal.js'
+import { createSortableHead } from '../../shared/components/SortableHead.js'
 import { whatsappLink, whatsappIcon } from '../../shared/utils/whatsapp.js'
 import { NOMES_MODELOS, coresOficiais, normalizarTexto } from '../../shared/utils/dicionarioCores.js'
 import { CAPACIDADES, compararDesejo, rotuloUnidade, rotuloDesejo, mensagemAviso } from '../../shared/utils/desejos.js'
@@ -32,12 +33,39 @@ export function renderDesejos(container, desejos, unidades, estoqueIndisponivel)
   buscaInp.addEventListener('input', renderRows)
   filtroSel.addEventListener('change', renderRows)
 
+  const millis = ts => ts?.toMillis?.() || 0
+  // Padrão: quem tem algo no estoque primeiro, depois os mais antigos
+  // (esperando há mais tempo) — o peso vira a "dezena" do número e a data de
+  // anotação desempata. Clicar em qualquer coluna troca a ordenação.
+  const sortHead = createSortableHead([
+    { key: 'cliente',    label: 'Cliente' },
+    { key: 'modelo',     label: 'Aparelho desejado' },
+    { key: 'capacidade', label: 'Capacidade' },
+    { key: 'cor',        label: 'Cor' },
+    { key: 'estoque',    label: 'Estoque' },
+    { key: 'anotado',    label: 'Anotado' },
+    { key: 'avisado',    label: 'Avisado' },
+  ], {
+    initialCol: 'estoque',
+    initialDir: 'asc',
+    sortValue: (d, key) => {
+      switch (key) {
+        case 'cliente':    return d.cliente || ''
+        case 'modelo':     return d.modelo || ''
+        case 'capacidade': return d.capacidade || 'Qualquer'
+        case 'cor':        return d.cor || 'Qualquer'
+        case 'estoque':    return peso(d) * 1e14 + millis(d.criadoEm)
+        case 'anotado':    return millis(d.criadoEm)
+        case 'avisado':    return millis(d.avisadoEm)
+        default:           return ''
+      }
+    },
+    onSort: () => renderRows(),
+  })
+
   const tbody = document.createElement('tbody')
   const tableWrap = el('div', { class: 'table-wrapper' }, el('table', { class: 'data-table' },
-    el('thead', {}, el('tr', {},
-      el('th', {}, 'Cliente'), el('th', {}, 'Aparelho desejado'), el('th', {}, 'Capacidade'), el('th', {}, 'Cor'),
-      el('th', {}, 'Estoque'), el('th', {}, 'Anotado'), el('th', {}, 'Avisado'),
-    )),
+    el('thead', {}, el('tr', {}, ...sortHead.ths)),
     tbody,
   ))
   const vazio = el('div', { class: 'empty-state' })
@@ -61,7 +89,7 @@ export function renderDesejos(container, desejos, unidades, estoqueIndisponivel)
   function renderRows() {
     const q = normalizarTexto(buscaInp.value)
     const f = filtroSel.value
-    const lista = todos
+    const lista = sortHead.sort(todos
       .filter(d => {
         const st = d.status || 'aberto'
         if (f === 'abertos') return st === 'aberto'
@@ -70,8 +98,7 @@ export function renderDesejos(container, desejos, unidades, estoqueIndisponivel)
         if (f === 'cancelados') return st === 'cancelado'
         return true
       })
-      .filter(d => !q || normalizarTexto(`${d.cliente} ${rotuloDesejo(d)}`).includes(q))
-      .sort((a, b) => peso(a) - peso(b) || (a.criadoEm?.toMillis?.() || 0) - (b.criadoEm?.toMillis?.() || 0))
+      .filter(d => !q || normalizarTexto(`${d.cliente} ${rotuloDesejo(d)}`).includes(q)))
 
     tableWrap.style.display = lista.length ? '' : 'none'
     vazio.style.display = lista.length ? 'none' : ''
