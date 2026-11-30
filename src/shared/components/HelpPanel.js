@@ -6,6 +6,12 @@ const TIPS = {
     { ico: '📲', txt: 'Nos recados de pós-venda, o botão do WhatsApp abre a conversa com a mensagem pronta. Depois clique em "Feito ✓".' },
     { ico: '↩️', txt: 'Clicou em Feito sem querer? Abra "Pós-venda concluídos" no canto do Mural e use Reabrir.' },
   ],
+  '/applecare': [
+    { ico: '🛡️', txt: 'Controle dos Apple Care+ pagos no seu cartão. Cada contrato tem aparelho, serial, responsável, valor em dólar e próxima cobrança.' },
+    { ico: '💬', txt: 'Cobrar: mostra US$ × cotação = R$ (ajuste para a do Nomad), abre o WhatsApp com a mensagem pronta. Quando o cliente pagar, clique "Recebi" — a próxima cobrança avança sozinha.' },
+    { ico: '🔔', txt: 'Contratos de cliente aparecem no Mural do Dashboard 3 dias antes do vencimento. "Sem responsável" aparece em vermelho: é dinheiro seu saindo sem reembolso.' },
+    { ico: '❌', txt: 'Cliente cancelou? Cancele na Apple e marque "Cancelar" aqui — o histórico fica guardado.' },
+  ],
   '/orcamentos': [
     { ico: '💳', txt: 'Parcelamento: busque o produto — o preço do catálogo é preenchido. As parcelas vão de 1x a 18x.' },
     { ico: '🔄', txt: 'Troca: cliente e aparelho desejado são levados do Parcelamento. A análise interna abate o valor da troca.' },
@@ -86,7 +92,7 @@ const TIPS = {
 // Rota -> tópico do tutorial que o link "Ver tutorial completo" deve abrir.
 const TOPICO_POR_ROTA = {
   '/': 'dashboard', '/orcamentos': 'orcamentos', '/pedidos': 'pedidos', '/compras': 'compras',
-  '/vendas': 'vendas', '/motoboy': 'motoboy', '/busca': 'busca', '/clientes': 'clientes', '/leads': 'leads',
+  '/vendas': 'vendas', '/motoboy': 'motoboy', '/applecare': 'applecare', '/busca': 'busca', '/clientes': 'clientes', '/leads': 'leads',
   '/fornecedores': 'fornecedores', '/produtos': 'produtos', '/financeiro': 'financeiro',
   '/relatorios': 'relatorios', '/tarefas': 'tarefas', '/configuracoes': 'configuracoes',
   '/usuarios': 'usuarios',

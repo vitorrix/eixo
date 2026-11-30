@@ -553,6 +553,44 @@ export const GROUPS = [
         ],
       },
       {
+        id: 'applecare',
+        icon: '🛡️',
+        label: 'Apple Care+',
+        intro: 'Controle dos Apple Care+ pagos no seu cartão (cobrados em dólar), de quem paga cada um e quando cobrar. É só controle: não gera lançamentos no Financeiro. Só o master vê.',
+        sections: [
+          {
+            titulo: 'Cadastrar um contrato',
+            passos: [
+              'Em <strong>Apple Care+</strong>, clique em <strong>+ Novo contrato</strong>: aparelho, número de série, nº do contrato Apple, <strong>valor em dólar</strong>, período (<strong>mensal</strong> ou <strong>anual</strong>) e a <strong>próxima cobrança</strong>.',
+              'Em <strong>Quem paga</strong> escolha <strong>Cliente</strong> (busque no cadastro; o telefone vem junto), <strong>Baruk</strong> (aparelho próprio, nunca é cobrado) ou <strong>Sem responsável</strong>.',
+            ],
+          },
+          {
+            titulo: 'Cobrar e dar baixa',
+            passos: [
+              '<strong>Cobrar</strong> abre a conta: US$ × cotação do dólar = R$. A cotação já vem do mercado; <strong>ajuste para a do Nomad</strong> do dia. O botão <strong>Abrir WhatsApp</strong> leva a mensagem pronta, em reais.',
+              'Quando o cliente pagar, clique <strong>✓ Recebi</strong>: o valor e a cotação ficam no <strong>Histórico</strong> e a próxima cobrança avança sozinha (+1 mês no mesmo dia, ou +1 ano nos anuais).',
+              '<strong>Histórico</strong> mostra mês a mês o que foi pago; dá para <strong>Desfazer último recebimento</strong> se clicou sem querer.',
+            ],
+          },
+          {
+            titulo: 'Lembrete no Dashboard',
+            passos: [
+              'Contratos de cliente aparecem no <strong>Mural de Recados</strong> a partir de <strong>3 dias antes</strong> do vencimento, com WhatsApp e Recebi. Passou do dia sem baixa: o recado fica vermelho ("atrasado há X dias").',
+              'Contratos <strong>sem responsável</strong> geram um alerta próprio: é dinheiro saindo do cartão sem ninguém pagando.',
+            ],
+          },
+          {
+            titulo: 'Cancelar',
+            passos: [
+              'Cliente não quer mais? Cancele <strong>na Apple</strong> e clique <strong>Cancelar</strong> no contrato: ele sai das cobranças e do Mural, e o histórico fica guardado. <strong>Reativar</strong> desfaz.',
+            ],
+          },
+        ],
+        tips: ['A situação "Sem responsável" vem primeiro na lista, depois atrasados e a cobrar.'],
+        avisos: ['<strong>Excluir</strong> apaga o contrato e o histórico. Se o cliente só parou de pagar, use Cancelar.'],
+      },
+      {
         id: 'relatorios',
         icon: '📈',
         label: 'Relatórios',

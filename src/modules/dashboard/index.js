@@ -13,6 +13,10 @@ import { subscribeVendasEntregues, marcarPosVendaFeito, reabrirPosVenda, registr
 import { openModal } from '../../shared/components/Modal.js'
 import { toastError } from '../../shared/components/Toast.js'
 import { buildTarefasWidget } from './tarefasWidget.js'
+import { subscribeApplecare } from '../applecare/service.js'
+import { situacao as situacaoApplecare, diasAteVencimento, usdPorMes, brlDeUsd, usd } from '../applecare/regras.js'
+import { abrirCobrancaModal, linkCobranca } from '../applecare/cobranca.js'
+import { buscarCotacaoDolar } from '../../shared/utils/cotacao.js'
 import { nowMonth, monthKey, monthLabel, shiftMonth } from '../../shared/utils/month.js'
 import { isoLocal } from '../../shared/utils/periodo.js'
 import { collection, query, where, getCountFromServer, getDocs, getDoc, doc } from 'firebase/firestore'
@@ -90,6 +94,7 @@ const RECADO_TIPOS = {
   aviso:       { color: '#3b82f6', paths: ['M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9', 'M13.73 21a2 2 0 01-3.46 0'] },
   alerta:      { color: '#d93025', paths: ['M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z', 'M12 9v4', 'M12 17h.01'] },
   desejo:      { color: '#ec4899', paths: ['M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z'] },
+  applecare:   { color: '#0ea5e9', paths: ['M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z', 'M9 12l2 2 4-4'] },
   posvenda:    { color: '#8b5cf6', paths: ['M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z', 'M3.27 6.96L12 12.01l8.73-5.05M12 22.08V12'] },
 }
 
@@ -459,6 +464,45 @@ function recadosDesejos(desejos, unidades) {
     })
 }
 
+// Apple Care+: contratos de cliente com cobrança vencendo em até 3 dias (ou já
+// vencida sem baixa) viram recado de cobrança, com WhatsApp pronto e "Recebi";
+// contratos sem responsável viram um alerta único (dinheiro saindo do cartão
+// sem ninguém reembolsando). Contrato próprio (Baruk) nunca cobra ninguém.
+function recadosApplecare(contratos, cotacao) {
+  const recados = []
+  const semDono = contratos.filter(c => situacaoApplecare(c) === 'sem-responsavel')
+  if (semDono.length) {
+    const total = semDono.reduce((s, c) => s + usdPorMes(c), 0)
+    recados.push({
+      tipo: 'alerta',
+      titulo: `Apple Care sem responsável (${semDono.length})`,
+      detalhe: `${semDono.map(c => c.aparelho).join(', ')} — ${usd(total)}/mês saindo do cartão sem ninguém pagando.`,
+      onClick: () => { window.location.hash = '/applecare' },
+    })
+  }
+  contratos
+    .filter(c => ['a-cobrar', 'atrasado'].includes(situacaoApplecare(c)))
+    .sort((a, b) => diasAteVencimento(a) - diasAteVencimento(b))
+    .forEach(c => {
+      const dias = diasAteVencimento(c)
+      const quando = dias < 0 ? `atrasado há ${-dias} dia${dias === -1 ? '' : 's'}` : dias === 0 ? 'vence hoje' : `vence em ${dias} dia${dias === 1 ? '' : 's'}`
+      const valor = cotacao ? ` ≈ ${brl(brlDeUsd(c.valorUsd, cotacao))}` : ''
+      const link = cotacao ? linkCobranca(c, cotacao) : null
+      const recebi = el('button', { type: 'button', class: 'mural-item-action mural-item-action-text' }, 'Recebi ✓')
+      recebi.addEventListener('click', () => abrirCobrancaModal(c))
+      recados.push({
+        tipo: dias < 0 ? 'alerta' : 'applecare',
+        titulo: `Cobrar Apple Care: ${c.responsavel || 'cliente'}`,
+        detalhe: `${c.aparelho} · ${quando} (${shortDate(c.proximaCobranca)}) · ${usd(c.valorUsd)}${valor}`,
+        action: el('div', { class: 'mural-item-actions' },
+          link ? el('a', { href: link, target: '_blank', rel: 'noopener', class: 'mural-item-action', title: 'Cobrar no WhatsApp' }, whatsappIcon()) : null,
+          recebi),
+        onClick: () => abrirCobrancaModal(c),
+      })
+    })
+  return recados
+}
+
 function concluidosBtn(onClick) {
   const btn = el('button', { type: 'button', class: 'btn-link mural-header-link' }, 'Pós-venda concluídos')
   btn.addEventListener('click', onClick)
@@ -654,6 +698,8 @@ export function render(container) {
   let vendasEntregues = []
   let desejos = []
   let estoque = []
+  let applecare = []
+  let cotacaoDolar = null
   // Telefone do cliente pro botão de WhatsApp do pós-venda — buscado só dos
   // clientes com pós-venda pendente, uma vez por id (falha de permissão/rede
   // só deixa o recado sem o botão).
@@ -683,6 +729,7 @@ export function render(container) {
 
     recados.push(...recadosFinanceiro(lancamentos))
     recados.push(...recadosDesejos(desejos, estoque))
+    recados.push(...recadosApplecare(applecare, cotacaoDolar))
     recados.push(...recadosPosVenda(vendasEntregues, clientesPorId))
 
     aniversariantes.forEach(c => {
@@ -743,10 +790,20 @@ export function render(container) {
     err => console.error('Erro ao acompanhar o estoque:', err)
   ) : null
 
+  // Apple Care+: só o master (dado financeiro do dono). A cotação do dólar é
+  // renovada junto com a revisão por tempo abaixo.
+  const podeApplecare = can('applecare', 'view')
+  const unsubApplecare = podeApplecare ? subscribeApplecare(
+    lista => { applecare = lista; renderMural() },
+    err => console.error('Erro ao acompanhar o Apple Care:', err)
+  ) : null
+  const atualizarCotacao = () => buscarCotacaoDolar().then(v => { if (v !== cotacaoDolar) { cotacaoDolar = v; renderMural() } })
+  if (podeApplecare) atualizarCotacao()
+
   // O alerta é por tempo decorrido ("sem sinal há 15min"), então precisa ser
   // reavaliado mesmo sem evento novo do Firestore — senão a tela fica dizendo
   // que está tudo bem enquanto o sinal envelhece.
-  const revisaoStatus = setInterval(renderMural, 60 * 1000)
+  const revisaoStatus = setInterval(() => { renderMural(); if (podeApplecare) atualizarCotacao() }, 60 * 1000)
 
   return () => {
     unsubBirthday?.()
@@ -756,6 +813,7 @@ export function render(container) {
     unsubVendasEntregues?.()
     unsubDesejos?.()
     unsubEstoque?.()
+    unsubApplecare?.()
     clearInterval(revisaoStatus)
   }
 }

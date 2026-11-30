@@ -76,6 +76,12 @@ service cloud.firestore {
       allow delete: if hasPermission('leads', 'delete');
     }
 
+    // ── /applecare (controle dos contratos Apple Care+ cobrados em dólar —
+    // dado financeiro do dono: só master) ────────────────────────────────
+    match /applecare/{id} {
+      allow read, write: if isMaster();
+    }
+
     // ── /desejos (clientes que pediram pra ser avisados de um aparelho) ───
     // Segue as permissões de Clientes, de onde vem a pessoa.
     match /desejos/{id} {
