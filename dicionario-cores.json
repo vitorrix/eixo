@@ -2581,6 +2581,44 @@
           "obs": "Ignorar cor"
         }
       }
+    },
+    "iPhone Duo": {
+      "linha": "iPhone",
+      "obs": "Só duas cores: Branco e Preto",
+      "cores": {
+        "Preto": {
+          "apelidos": [
+            "preto",
+            "black",
+            "night sky",
+            "sky night",
+            "nighty sky",
+            "ceu noturno",
+            "noite ceu",
+            "noite escura",
+            "azul noturno"
+          ],
+          "nome_oficial_apple": "Night Sky",
+          "status": "Confirmado por você",
+          "obs": "Night Sky / Sky Night viram Preto (decisão de 03/12/26)"
+        },
+        "Branco": {
+          "apelidos": [
+            "branco",
+            "white",
+            "prateado",
+            "prata",
+            "silver",
+            "star white",
+            "star",
+            "branco estrela",
+            "estrela branca"
+          ],
+          "nome_oficial_apple": "Star White",
+          "status": "Confirmado por você",
+          "obs": "Prateado e Star White viram Branco (decisão de 03/12/26)"
+        }
+      }
     }
   }
 }
