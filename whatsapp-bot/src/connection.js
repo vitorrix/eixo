@@ -67,6 +67,10 @@ export async function connect(onMessages, onOpen, onClose) {
     // nas notificações do WhatsApp como "Google Chrome (Ubuntu)" — confuso, parece
     // dispositivo desconhecido/suspeito. Identifica como o bot que realmente é.
     browser: Browsers.appropriate('EIXO Bot'),
+    // Ping a cada 15s (default 30s): quedas 408 no meio do dia, com rede boa,
+    // são típicas de NAT/roteador esquecendo conexão ociosa. Pings mais
+    // frequentes mantêm a entrada viva e detectam a queda mais cedo.
+    keepAliveIntervalMs: 15_000,
     getMessage: async (key) => mensagensEnviadas.get(key.id),
   })
 
@@ -92,7 +96,7 @@ export async function connect(onMessages, onOpen, onClose) {
         ? lastDisconnect.error.output?.statusCode
         : null
       const shouldReconnect = statusCode !== DisconnectReason.loggedOut
-      console.log('Conexão encerrada.', { statusCode, shouldReconnect })
+      console.log('Conexão encerrada.', { statusCode, shouldReconnect, motivo: lastDisconnect?.error?.message })
       onClose?.({ statusCode, shouldReconnect })
       if (!shouldReconnect) return
       // Um socket anterior já agendou a volta — este 'close' é eco de um

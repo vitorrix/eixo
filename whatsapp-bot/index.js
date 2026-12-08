@@ -14,6 +14,13 @@ import { checkAndSendLembretes } from './src/secretina/lembretes.js'
 import { handleSecretinaMessage, ehUsuarioSecretina } from './src/secretina/handler.js'
 import { capturarLead, descreverMidia } from './src/leads.js'
 
+// bot.log não tinha horário: impossível correlacionar quedas (408/500) com
+// sono do Mac, troca de rede ou lista chegando. Prefixa toda linha.
+for (const nivel of ['log', 'error', 'warn']) {
+  const original = console[nivel].bind(console)
+  console[nivel] = (...args) => original(new Date().toISOString(), ...args)
+}
+
 // Uma promise rejeitada sem .catch() em qualquer lugar (inclusive dentro do
 // Baileys) derruba o processo inteiro por padrão — já aconteceu 2x num único
 // dia (motivo "1006", fechamento anormal do socket). Isso não passa pela
