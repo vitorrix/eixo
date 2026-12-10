@@ -20,6 +20,27 @@ function normPhone(country, phone) {
   return `${(country || '55').replace(/\D/g, '')}${(phone || '').replace(/\D/g, '')}`
 }
 
+// Baileys 7.x endereça participantes por LID (id = '...@lid'); o telefone vem em
+// `phoneNumber` ('...@s.whatsapp.net'). A 6.x usava `jid`. Aceita todas as formas e,
+// se só houver o LID, tenta o mapeamento LID→telefone que a lib mantém.
+export async function telefonesDoParticipante(sock, p) {
+  const candidatos = [p.phoneNumber, p.jid, p.id].filter(Boolean)
+  const numeros = new Set()
+  for (const c of candidatos) {
+    if (c.endsWith('@s.whatsapp.net')) numeros.add(c.split('@')[0].split(':')[0])
+  }
+  if (numeros.size === 0) {
+    const lid = p.lid || [p.id, p.jid].find(c => c?.endsWith('@lid'))
+    try {
+      const pn = lid && (await sock.signalRepository?.lidMapping?.getPNForLID?.(lid))
+      if (pn) numeros.add(pn.split('@')[0].split(':')[0])
+    } catch {
+      // sem mapeamento conhecido — esse participante não casa com ninguém
+    }
+  }
+  return numeros
+}
+
 export async function syncGroupsWithFornecedores(sock, db, { log = console.log } = {}) {
   const snap = await db.collection('fornecedores').where('comunidade', '==', true).get()
   const fornecedores = snap.docs.map(d => ({ id: d.id, ...d.data() }))
@@ -34,9 +55,15 @@ export async function syncGroupsWithFornecedores(sock, db, { log = console.log }
 
   for (const f of fornecedores) {
     const alvo = normPhone(f.phoneCountry, f.phone)
-    const grupo = announceGroups.find(g =>
-      g.participants.some(p => (p.jid || '').split('@')[0] === alvo)
-    )
+    // Só o admin/dono do canal conta: num canal de comunidade os outros fornecedores
+    // também aparecem como participantes, e casar por qualquer participante fazia o
+    // último a casar sobrescrever o dono (Phoenix Tech virou America Mobile etc.).
+    let grupo = null
+    for (const g of announceGroups) {
+      const admins = g.participants.filter(p => p.admin || p.isAdmin || p.isSuperAdmin)
+      const lista = await Promise.all(admins.map(p => telefonesDoParticipante(sock, p)))
+      if (lista.some(nums => nums.has(alvo))) { grupo = g; break }
+    }
 
     if (!grupo) {
       log(`[match-fornecedores] ❌ ${f.name}  (tel ${alvo})  — não encontrado em nenhum canal de avisos`)
@@ -60,6 +87,13 @@ export async function syncGroupsWithFornecedores(sock, db, { log = console.log }
       verified: isValidado(f.lastValidatedAt),
       box: f.box || '',
       fotoUrl,
+    }
+    // Nunca troca o dono de um grupo já mapeado: vínculo existente só é atualizado
+    // (foto, caixa, categorias) se continuar sendo o mesmo fornecedor.
+    const atual = groupsJson[grupo.id]
+    if (atual?.fornecedorId && atual.fornecedorId !== f.id) {
+      log(`[match-fornecedores] ⚠️ ${f.name} também aparece como admin de ${grupo.id} (${grupo.subject}), já vinculado a ${atual.fornecedorNome} — mantido o existente.`)
+      continue
     }
     const jaExistia = JSON.stringify(groupsJson[grupo.id]) === JSON.stringify(entry)
     groupsJson[grupo.id] = entry
