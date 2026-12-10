@@ -83,6 +83,23 @@ export async function connect(onMessages, onOpen, onClose) {
 
   sock.ev.on('creds.update', saveCreds)
 
+  // Diagnóstico: conta os eventos que o socket realmente recebe e imprime a cada
+  // 60s. Distingue "conectado mas o WhatsApp não entrega nada" de "entrega e o
+  // bot descarta".
+  const contagemEventos = {}
+  sock.ev.process((events) => {
+    for (const [nome, dados] of Object.entries(events)) {
+      const n = Array.isArray(dados?.messages) ? dados.messages.length : Array.isArray(dados) ? dados.length : 1
+      contagemEventos[nome] = (contagemEventos[nome] || 0) + n
+    }
+  })
+  const timerEventos = setInterval(() => {
+    const resumo = Object.entries(contagemEventos).map(([k, v]) => `${k}=${v}`).join(' ')
+    if (resumo) console.log(`[eventos 60s] ${resumo}`)
+    for (const k of Object.keys(contagemEventos)) delete contagemEventos[k]
+  }, 60_000)
+  sock.ws?.on?.('close', () => clearInterval(timerEventos))
+
   sock.ev.on('connection.update', (update) => {
     const { connection, lastDisconnect, qr } = update
     if (qr) {
