@@ -11,8 +11,18 @@ export const CONDICOES = { lacrado: 'Lacrado', cpo: 'CPO', seminovo: 'Semi-novo'
 
 const RE_CPO = /\b(cpo|certified pre owned|recondicionad[oa]s? pela apple|recondicionad[oa]s? apple)\b/
 // vitrine, swap, open box e ASIS contam como semi-novo (aparelho já aberto/usado)
-const RE_SEMI = /\b(semi ?novos?|seminovos?|usad[oa]s?|used|vitrine|swap|open ?box|caixa aberta|asis|as is)\b/
+// trade-in, marca de uso, com detalhes e sem selo: aparelho já usado (texto já normalizado).
+const RE_SEMI = /\b(semi ?novos?|seminovos?|usad[oa]s?|used|vitrine|swap|open ?box|caixa aberta|asis|as is|trade ?in|marcas? de uso|com detalhes?|sem selo)\b/
 const RE_LACRADO = /\b(lacrad[oa]s?|sealed|novos?|new)\b/
+
+// Saúde de bateria ("bateria 92%", "90% de bateria", "bateria acima de 85%", 🔋, 🪫): lista de
+// aparelho novo nunca fala disso, então a linha que cita é seminovo. Vale SÓ para a linha do
+// produto — nunca para cabeçalho de seção, porque 🔋 solto num título decorativo rebaixaria
+// tudo que vem abaixo. Texto cru (não normalizado): depende do emoji e do %.
+const RE_BATERIA = /bateria[^\d\n]{0,25}\d{2,3}\s*%|\d{2,3}\s*%\s*(?:de\s*)?bateria|🔋|🪫/i
+export function temSaudeBateria(linha) {
+  return RE_BATERIA.test(linha || '')
+}
 
 // Condição dita num texto (uma linha ou cabeçalho). Termos conflitantes -> null.
 export function condicaoDoTexto(texto) {
@@ -34,9 +44,14 @@ function temPreco(linha) {
 }
 
 // Cabeçalho de seção: linha curta, sem preço, que cita uma condição.
+// Seção de acessório ("FONTE 20W LACRADA", "CABOS LACRADO") não é seção de aparelho: a IA
+// ignora acessórios, então o cabeçalho deles não pode valer para os iPhones que vêm depois
+// (na TM vitrine, "CABOS LACRADO" tornava lacrados 327 iPhones de uma lista de seminovos).
+const RE_ACESSORIO = /\b(fontes?|cabos?|carregador(?:es)?|capas?|peliculas?|adaptador(?:es)?)\b/
 export function condicaoDeCabecalho(linha) {
   const l = (linha || '').trim()
   if (!l || l.length > 90 || temPreco(l)) return null
+  if (RE_ACESSORIO.test(normalizarTexto(l))) return null
   return condicaoDoTexto(l)
 }
 
@@ -45,6 +60,8 @@ export function condicaoDeCabecalho(linha) {
 export function condicaoDaLinha(linhas, idx) {
   const propria = condicaoDoTexto(linhas[idx])
   if (propria) return { condicao: propria, origem: 'linha', texto: linhas[idx] }
+  // Sem palavra de condição na linha, mas com saúde de bateria: seminovo (ganha da seção).
+  if (temSaudeBateria(linhas[idx])) return { condicao: 'seminovo', origem: 'linha', texto: linhas[idx] }
   for (let i = idx - 1; i >= 0; i--) {
     const c = condicaoDeCabecalho(linhas[i])
     if (c) return { condicao: c, origem: 'secao', texto: linhas[i] }
