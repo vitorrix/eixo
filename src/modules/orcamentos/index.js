@@ -5,13 +5,14 @@ import { collection, getDocs, query, orderBy } from 'firebase/firestore'
 import { createAutocomplete } from '../../shared/components/Autocomplete.js'
 import { openModal } from '../../shared/components/Modal.js'
 import { toolbarCard, searchWithIcon } from '../../shared/components/ToolbarCard.js'
-import { createOrcamento, subscribeOrcamentos } from './service.js'
+import { createOrcamento, subscribeOrcamentos, updateMensagemOrcamento } from './service.js'
+import { can } from '../../auth/session.js'
 import { maskCPF, maskCNPJ, fullDate } from '../../shared/utils/formatters.js'
 import { validateCPF, validateCNPJ } from '../../shared/utils/validators.js'
 import { montarEmpresa, criarBotaoImprimir } from '../../shared/components/Recibo.js'
 import { montarDadosOrcamentoPdf, renderOrcamentoPdfPreview } from '../../shared/components/OrcamentoPdf.js'
 import { getEmpresa, getTabelaTroca } from '../configuracoes/service.js'
-import { toastError } from '../../shared/components/Toast.js'
+import { toastError, toastSuccess } from '../../shared/components/Toast.js'
 import { isoLocal } from '../../shared/utils/periodo.js'
 
 function R(v) {
@@ -1230,23 +1231,68 @@ function dataHoraOrcamento(ts) {
 // Reaproveita o mesmo visual do cartão "Mensagem pronta" da tela de cálculo,
 // já que é literalmente a mesma mensagem — só congelada de quando foi gerada.
 function abrirHistoricoModal(o) {
+  let mensagem = o.mensagem || ''
+  const msgBody = el('div', { class: 'orc-msgb' })
+  const msgTitulo = el('span', { class: 'orc-msght' }, '📲 Mensagem enviada')
+  const msgCard = el('div', { class: 'orc-msgc visible' }, el('div', { class: 'orc-msgh' }, msgTitulo), msgBody)
   openModal({
     title: `${o.tipo === 'troca' ? 'Orçamento de Troca' : o.tipo === 'upgrade' ? 'Avaliação de Upgrade' : 'Orçamento'} — ${o.cliente || 'Baruker'}`,
     size: 'md',
     renderBody: (body) => {
-      const msgBody = el('div', { class: 'orc-msgb' })
-      msgBody.textContent = o.mensagem || ''
-      mount(body, el('div', { class: 'orc-msgc visible' },
-        el('div', { class: 'orc-msgh' }, el('span', { class: 'orc-msght' }, '📲 Mensagem enviada')),
-        msgBody,
-      ))
+      mount(body, msgCard)
     },
     footer: (close, footerEl) => {
       const fecharBtn = el('button', { type: 'button', class: 'btn btn-ghost' }, 'Fechar')
       fecharBtn.addEventListener('click', close)
       const copyBtn = el('button', { type: 'button', class: 'orc-copy-btn' }, 'Copiar')
-      copyBtn.addEventListener('click', () => copyText(o.mensagem || '', copyBtn))
-      footerEl.append(fecharBtn, copyBtn)
+      copyBtn.addEventListener('click', () => copyText(mensagem, copyBtn))
+      const editarBtn = el('button', { type: 'button', class: 'btn btn-ghost' }, '✏️ Editar roteiro')
+      const cancelarBtn = el('button', { type: 'button', class: 'btn btn-ghost' }, 'Cancelar')
+      const salvarBtn = el('button', { type: 'button', class: 'btn btn-primary' }, 'Salvar')
+
+      let textarea = null
+
+      function modoLeitura() {
+        textarea = null
+        msgBody.style.display = ''
+        msgCard.querySelector('.orc-msg-edit')?.remove()
+        msgTitulo.textContent = '📲 Mensagem enviada'
+        msgBody.textContent = mensagem
+        footerEl.replaceChildren(...(can('orcamentos', 'edit') ? [fecharBtn, editarBtn, copyBtn] : [fecharBtn, copyBtn]))
+      }
+
+      function modoEdicao() {
+        textarea = el('textarea', { class: 'orc-msg-edit', rows: '16' })
+        textarea.value = mensagem
+        msgBody.style.display = 'none'
+        msgTitulo.textContent = '✏️ Editando o roteiro'
+        msgCard.appendChild(textarea)
+        footerEl.replaceChildren(cancelarBtn, salvarBtn)
+        textarea.focus()
+      }
+
+      editarBtn.addEventListener('click', modoEdicao)
+      cancelarBtn.addEventListener('click', modoLeitura)
+      salvarBtn.addEventListener('click', async () => {
+        const novo = textarea.value
+        if (!novo.trim()) { toastError('O roteiro não pode ficar vazio.'); return }
+        salvarBtn.disabled = true
+        salvarBtn.textContent = 'Salvando...'
+        try {
+          await updateMensagemOrcamento(o.id, novo)
+          mensagem = novo
+          o.mensagem = novo
+          toastSuccess('Roteiro atualizado.')
+          modoLeitura()
+        } catch (e) {
+          console.error('Erro ao salvar roteiro do orçamento:', e)
+          toastError('Não foi possível salvar o roteiro.')
+          salvarBtn.disabled = false
+          salvarBtn.textContent = 'Salvar'
+        }
+      })
+
+      modoLeitura()
     },
   })
 }

@@ -1,4 +1,4 @@
-import { collection, addDoc, onSnapshot, query, orderBy, serverTimestamp } from 'firebase/firestore'
+import { collection, addDoc, doc, updateDoc, onSnapshot, query, orderBy, serverTimestamp } from 'firebase/firestore'
 import { db } from '../../firebase.js'
 import { getCurrentProfile } from '../../auth/session.js'
 
@@ -18,5 +18,16 @@ export async function createOrcamento(data) {
     ...data,
     criadoPor: uid,
     criadoEm:  serverTimestamp(),
+  })
+}
+
+// Só o texto da mensagem (roteiro) pode ser corrigido depois — valores, aparelhos
+// e cliente ficam como foram gerados.
+export async function updateMensagemOrcamento(id, mensagem) {
+  const { uid } = getCurrentProfile()
+  return updateDoc(doc(db, COL, id), {
+    mensagem,
+    mensagemEditadaPor: uid,
+    mensagemEditadaEm:  serverTimestamp(),
   })
 }

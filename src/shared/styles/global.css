@@ -2566,6 +2566,7 @@ input, select, textarea {
 .orc-wpp-btn:hover { opacity: .82; }
 .orc-pdf-btn { background: #3b82f6; color: #fff; border: none; border-radius: 7px; padding: 7px 13px; font-size: 12px; font-weight: 700; font-family: var(--font); cursor: pointer; }
 .orc-pdf-btn:hover { opacity: .82; }
+.orc-msg-edit { display: block; width: 100%; box-sizing: border-box; border: 0; border-top: 1px solid var(--color-border); padding: 14px; font-size: 12px; line-height: 1.85; color: var(--color-text); background: var(--color-surface); font-family: 'Courier New', monospace; resize: vertical; outline: none; }
 .orc-msgb { padding: 14px; font-size: 12px; line-height: 1.85; color: var(--color-text); white-space: pre-wrap; font-family: 'Courier New', monospace; }
 .orc-pdf-fields { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--color-border); }
 .orc-pdf-fields .field { flex: 1; min-width: 140px; }
