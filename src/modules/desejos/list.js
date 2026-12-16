@@ -1,5 +1,3 @@
-import { collection, getDocs, query, orderBy } from 'firebase/firestore'
-import { db } from '../../firebase.js'
 import { el, mount } from '../../shared/utils/dom.js'
 import { can } from '../../auth/session.js'
 import { openModal, openConfirm } from '../../shared/components/Modal.js'
@@ -9,18 +7,23 @@ import { createAutocomplete } from '../../shared/components/Autocomplete.js'
 import { tornarLinhaClicavel } from '../../shared/components/DetalhesModal.js'
 import { createSortableHead } from '../../shared/components/SortableHead.js'
 import { whatsappLink, whatsappIcon } from '../../shared/utils/whatsapp.js'
+import { buildNomeMap, comContatoVivo } from '../../shared/utils/nomeVivo.js'
 import { NOMES_MODELOS, coresOficiais, normalizarTexto } from '../../shared/utils/dicionarioCores.js'
 import { CAPACIDADES, compararDesejo, rotuloUnidade, rotuloDesejo, mensagemAviso } from '../../shared/utils/desejos.js'
 import { createDesejo, updateDesejo, mudarStatusDesejo, registrarAviso, deleteDesejo } from './service.js'
 
 const dataBR = ts => ts?.toDate ? ts.toDate().toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) : '—'
 
-export function renderDesejos(container, desejos, unidades, estoqueIndisponivel) {
+export function renderDesejos(container, desejos, unidades, estoqueIndisponivel, clientes = []) {
   const canCreate = can('clientes', 'create')
   const canEdit = can('clientes', 'edit')
   const canDelete = can('clientes', 'delete')
-  let todos = desejos, estoque = unidades, semEstoque = estoqueIndisponivel
-  let clientesCache = null
+  // Nome e telefone do cliente vêm do CADASTRO (pelo clienteId), não da cópia
+  // gravada no desejo — assim editar o telefone em Clientes vale aqui também.
+  let clientesLista = clientes
+  let clientesMapa = buildNomeMap(clientes, e => e)
+  const vivo = lista => lista.map(d => comContatoVivo(d, clientesMapa))
+  let todos = vivo(desejos), estoque = unidades, semEstoque = estoqueIndisponivel
 
   const buscaInp = el('input', { type: 'search', class: 'field-input', placeholder: 'Buscar cliente ou aparelho...' })
   const filtroSel = el('select', { class: 'field-select' },
@@ -167,7 +170,7 @@ export function renderDesejos(container, desejos, unidades, estoqueIndisponivel)
           else botoes.push(muda('aberto', 'Reabrir', 'Desejo reaberto.'))
         }
         const wa = (aberto && (r.identicos.length || r.semelhantes.length))
-          ? whatsappLink(d.telefone, '55', mensagemAviso(d, r)) : null
+          ? whatsappLink(d.telefone, d.telefonePais, mensagemAviso(d, r)) : null
         if (wa) {
           const b = el('a', { class: 'btn btn-primary', href: wa, target: '_blank', rel: 'noopener' }, whatsappIcon(), ' Avisar no WhatsApp')
           b.addEventListener('click', () => { if (canEdit) registrarAviso(d.id).catch(err => console.error(err)) })
@@ -197,30 +200,37 @@ export function renderDesejos(container, desejos, unidades, estoqueIndisponivel)
   }
 
   // ── Novo / editar ───────────────────────────────────────────────────────────
-  async function carregarClientes() {
-    if (clientesCache) return clientesCache
-    const snap = await getDocs(query(collection(db, 'clientes'), orderBy('nameLower')))
-    clientesCache = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-    return clientesCache
-  }
-
-  async function abrirForm(d = null) {
-    let clientes = []
-    try { clientes = await carregarClientes() } catch (err) { console.error('Clientes indisponíveis:', err) }
+  function abrirForm(d = null) {
+    const clientes = clientesLista
     const editando = !!d
     openModal({
       title: editando ? '✏️ Editar desejo' : '🎁 Novo desejo',
       renderBody: (body, close) => {
         let clienteSel = editando && d.clienteId ? clientes.find(c => c.id === d.clienteId) || null : null
         const telInp = el('input', { type: 'text', class: 'field-input', placeholder: 'DDD + número', value: d?.telefone || '' })
+        const telAjuda = el('small', { class: 'text-muted' })
+        // Cliente cadastrado com telefone: o número vem do cadastro e não se edita
+        // aqui (muda em Clientes). Sem cadastro ou sem telefone nele: digita à mão.
+        const aplicarCliente = c => {
+          const doCadastro = !!(c && (c.phone || '').trim())
+          if (doCadastro) telInp.value = c.phone
+          telInp.disabled = doCadastro
+          telAjuda.textContent = doCadastro ? 'Vem do cadastro do cliente — para mudar, edite em Clientes.' : ''
+        }
         const cliAc = createAutocomplete({
           placeholder: 'Buscar cliente...', items: clientes.map(c => c.name), initialValue: d?.cliente || '',
           onSelect: v => {
             const c = clientes.find(c => c.name === v)
             clienteSel = c || null
-            if (c?.phone) telInp.value = c.phone
+            aplicarCliente(c)
           },
         })
+        cliAc.el.addEventListener('input', () => {
+          const c = clientes.find(c => c.name === cliAc.getValue().trim()) || null
+          clienteSel = c
+          aplicarCliente(c)
+        })
+        aplicarCliente(clienteSel)
         const modeloAc = createAutocomplete({
           placeholder: 'Ex: iPhone 17 Pro Max', items: NOMES_MODELOS, initialValue: d?.modelo || '',
           onSelect: () => atualizarCores(),
@@ -263,7 +273,7 @@ export function renderDesejos(container, desejos, unidades, estoqueIndisponivel)
 
         mount(body,
           el('div', { class: 'field' }, el('label', {}, 'Cliente'), cliAc.el),
-          el('div', { class: 'field' }, el('label', {}, 'Telefone (para avisar)'), telInp),
+          el('div', { class: 'field' }, el('label', {}, 'Telefone (para avisar)'), telInp, telAjuda),
           el('div', { class: 'field' }, el('label', {}, 'Aparelho desejado'), modeloAc.el),
           el('div', { class: 'field' }, el('label', {}, 'Capacidade'), capSel),
           el('div', { class: 'field' }, el('label', {}, 'Cor'), corInp, listaCores),
@@ -284,5 +294,12 @@ export function renderDesejos(container, desejos, unidades, estoqueIndisponivel)
   )
   renderRows()
 
-  return { update(novos, unidadesNovas, indisponivel) { todos = novos; estoque = unidadesNovas; semEstoque = indisponivel; renderRows() } }
+  return {
+    update(novos, unidadesNovas, indisponivel, clientesNovos = clientesLista) {
+      clientesLista = clientesNovos
+      clientesMapa = buildNomeMap(clientesNovos, e => e)
+      todos = vivo(novos); estoque = unidadesNovas; semEstoque = indisponivel
+      renderRows()
+    },
+  }
 }

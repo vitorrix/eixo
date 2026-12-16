@@ -1,6 +1,7 @@
 import { el, mount } from '../../shared/utils/dom.js'
 import { toastError } from '../../shared/components/Toast.js'
 import { subscribeDesejos, subscribeEstoque } from './service.js'
+import { subscribeClientes } from '../clientes/service.js'
 import { renderDesejos } from './list.js'
 
 export function render(container) {
@@ -10,11 +11,12 @@ export function render(container) {
   let desejos = null
   let unidades = []
   let estoqueIndisponivel = false
+  let clientes = []
 
   const atualizar = () => {
     if (desejos === null) return
-    if (!controller) controller = renderDesejos(container, desejos, unidades, estoqueIndisponivel)
-    else controller.update(desejos, unidades, estoqueIndisponivel)
+    if (!controller) controller = renderDesejos(container, desejos, unidades, estoqueIndisponivel, clientes)
+    else controller.update(desejos, unidades, estoqueIndisponivel, clientes)
   }
 
   const unsubDesejos = subscribeDesejos(
@@ -30,5 +32,11 @@ export function render(container) {
     err => { console.error('Estoque indisponível:', err); estoqueIndisponivel = true; atualizar() }
   )
 
-  return () => { unsubDesejos(); unsubEstoque() }
+  // Telefone e nome do cliente vêm do cadastro (ao vivo), não da cópia do desejo.
+  const unsubClientes = subscribeClientes(
+    lista => { clientes = lista; atualizar() },
+    err => console.error('Clientes indisponíveis:', err)
+  )
+
+  return () => { unsubDesejos(); unsubEstoque(); unsubClientes() }
 }

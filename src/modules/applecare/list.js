@@ -1,5 +1,3 @@
-import { collection, getDocs, query, orderBy } from 'firebase/firestore'
-import { db } from '../../firebase.js'
 import { el, mount } from '../../shared/utils/dom.js'
 import { fullDate, shortDate } from '../../shared/utils/formatters.js'
 import { openModal, openConfirm } from '../../shared/components/Modal.js'
@@ -9,6 +7,7 @@ import { createSortableHead } from '../../shared/components/SortableHead.js'
 import { createAutocomplete } from '../../shared/components/Autocomplete.js'
 import { toastSuccess, toastError } from '../../shared/components/Toast.js'
 import { normalizarTexto } from '../../shared/utils/dicionarioCores.js'
+import { buildNomeMap, comContatoVivo } from '../../shared/utils/nomeVivo.js'
 import {
   createApplecare, updateApplecare, deleteApplecare, cancelarApplecare, reativarApplecare, desfazerUltimoRecebimento,
 } from './service.js'
@@ -17,9 +16,14 @@ import { abrirCobrancaModal } from './cobranca.js'
 
 const num = v => parseFloat(String(v).replace(',', '.')) || 0
 
-export function renderApplecare(container, contratos) {
-  let todos = contratos
-  let clientesCache = null
+export function renderApplecare(container, contratos, clientes = []) {
+  // Nome e telefone do responsável vêm do CADASTRO do cliente (pelo clienteId),
+  // não da cópia gravada no contrato — editar o telefone em Clientes vale aqui
+  // (inclusive na mensagem de cobrança).
+  let clientesLista = clientes
+  let clientesMapa = buildNomeMap(clientes, e => e)
+  const vivo = lista => lista.map(c => comContatoVivo(c, clientesMapa, 'responsavel'))
+  let todos = vivo(contratos)
 
   // ── Filtros ───────────────────────────────────────────────────────────────
   const buscaInp = el('input', { type: 'search', class: 'field-input', placeholder: 'Buscar aparelho, serial, contrato ou responsável...' })
@@ -222,16 +226,8 @@ export function renderApplecare(container, contratos) {
   }
 
   // ── Formulário ────────────────────────────────────────────────────────────
-  async function carregarClientes() {
-    if (clientesCache) return clientesCache
-    const snap = await getDocs(query(collection(db, 'clientes'), orderBy('nameLower')))
-    clientesCache = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-    return clientesCache
-  }
-
-  async function abrirForm(c = null) {
-    let clientes = []
-    try { clientes = await carregarClientes() } catch (err) { console.error('Clientes indisponíveis:', err) }
+  function abrirForm(c = null) {
+    const clientes = clientesLista
     const editando = !!c
     openModal({
       title: editando ? '✏️ Editar contrato Apple Care' : '🛡️ Novo contrato Apple Care',
@@ -252,17 +248,32 @@ export function renderApplecare(container, contratos) {
           el('option', { value: 'nenhum' }, 'Sem responsável'))
         tipoSel.value = c?.responsavelTipo || 'cliente'
         const telInp = inp(c?.telefone, 'DDD + número (WhatsApp)')
+        const telAjuda = el('small', { class: 'text-muted' })
+        // Cliente cadastrado com telefone: o número vem do cadastro e não se edita
+        // aqui (muda em Clientes). Sem cadastro ou sem telefone nele: digita à mão.
+        const aplicarCliente = x => {
+          const doCadastro = !!(x && (x.phone || '').trim())
+          if (doCadastro) telInp.value = x.phone
+          telInp.disabled = doCadastro
+          telAjuda.textContent = doCadastro ? 'Vem do cadastro do cliente — para mudar, edite em Clientes.' : ''
+        }
         const cliAc = createAutocomplete({
           placeholder: 'Buscar cliente...', items: clientes.map(x => x.name), initialValue: c?.responsavel && c.responsavelTipo === 'cliente' ? c.responsavel : '',
           onSelect: v => {
             const x = clientes.find(k => k.name === v)
             clienteSel = x || null
-            if (x?.phone) telInp.value = x.phone
+            aplicarCliente(x)
           },
         })
+        cliAc.el.addEventListener('input', () => {
+          const x = clientes.find(k => k.name === cliAc.getValue().trim()) || null
+          clienteSel = x
+          aplicarCliente(x)
+        })
+        aplicarCliente(clienteSel)
         const clienteBox = el('div', {},
           el('div', { class: 'field' }, el('label', {}, 'Cliente responsável'), cliAc.el),
-          el('div', { class: 'field' }, el('label', {}, 'Telefone (para cobrar)'), telInp))
+          el('div', { class: 'field' }, el('label', {}, 'Telefone (para cobrar)'), telInp, telAjuda))
         const mostrar = () => { clienteBox.style.display = tipoSel.value === 'cliente' ? '' : 'none' }
         tipoSel.addEventListener('change', mostrar); mostrar()
         const obsInp = el('textarea', { class: 'field-input', rows: '2', placeholder: 'Observações' })
@@ -313,5 +324,12 @@ export function renderApplecare(container, contratos) {
     statsWrap, tableWrap, vazio)
   renderRows()
 
-  return { update(novos) { todos = novos; renderRows() } }
+  return {
+    update(novos, clientesNovos = clientesLista) {
+      clientesLista = clientesNovos
+      clientesMapa = buildNomeMap(clientesNovos, e => e)
+      todos = vivo(novos)
+      renderRows()
+    },
+  }
 }

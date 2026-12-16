@@ -31,7 +31,7 @@ export function mensagemCobranca(c, cotacao) {
 }
 
 export function linkCobranca(c, cotacao) {
-  return whatsappLink(c.telefone, '55', mensagemCobranca(c, cotacao))
+  return whatsappLink(c.telefone, c.telefonePais, mensagemCobranca(c, cotacao))
 }
 
 // Janela "Cobrar": mostra US$ × cotação = R$ (cotação editável — o Nomad

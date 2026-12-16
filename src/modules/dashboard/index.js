@@ -19,7 +19,8 @@ import { abrirCobrancaModal, linkCobranca } from '../applecare/cobranca.js'
 import { buscarCotacaoDolar } from '../../shared/utils/cotacao.js'
 import { nowMonth, monthKey, monthLabel, shiftMonth } from '../../shared/utils/month.js'
 import { isoLocal } from '../../shared/utils/periodo.js'
-import { collection, query, where, getCountFromServer, getDocs, getDoc, doc } from 'firebase/firestore'
+import { collection, query, where, getCountFromServer, getDocs, getDoc, doc, onSnapshot } from 'firebase/firestore'
+import { comContatoVivo } from '../../shared/utils/nomeVivo.js'
 import { db } from '../../firebase.js'
 
 const MODULE_CARDS = [
@@ -444,7 +445,7 @@ function recadosPosVenda(vendas, clientesPorId = {}) {
 
 // Desejos em aberto que já têm aparelho no estoque: idêntico primeiro, depois
 // semelhante. Clicar abre a Lista de Desejos; o ícone do WhatsApp avisa o cliente.
-function recadosDesejos(desejos, unidades) {
+function recadosDesejos(desejos, unidades) {  // desejos já com o contato vivo (comContatoVivo)
   return desejos
     .filter(d => (d.status || 'aberto') === 'aberto')
     .map(d => ({ d, r: compararDesejo(d, unidades) }))
@@ -453,7 +454,7 @@ function recadosDesejos(desejos, unidades) {
     .map(({ d, r }) => {
       const ident = r.identicos.length > 0
       const u = (ident ? r.identicos : r.semelhantes)[0]
-      const link = whatsappLink(d.telefone, '55', mensagemAviso(d, r))
+      const link = whatsappLink(d.telefone, d.telefonePais, mensagemAviso(d, r))
       return {
         tipo: 'desejo',
         titulo: `Desejo: ${d.cliente || 'Cliente'}`,
@@ -718,6 +719,22 @@ export function render(container) {
     return Promise.all(promessas)
   }
 
+  // Contato vivo de Desejos e Apple Care: nome/telefone do cadastro do cliente
+  // (um listener por cliente envolvido), não a cópia gravada no desejo/contrato.
+  const contatosVivos = new Map()
+  const contatosUnsub = new Map()
+  function acompanharContatos(registros) {
+    registros.forEach(r => {
+      if (!r.clienteId || contatosUnsub.has(r.clienteId)) return
+      contatosUnsub.set(r.clienteId, onSnapshot(doc(db, 'clientes', r.clienteId),
+        snap => {
+          if (snap.exists()) contatosVivos.set(r.clienteId, snap.data()); else contatosVivos.delete(r.clienteId)
+          renderMural()
+        },
+        err => console.error('Erro ao acompanhar o cliente do recado:', err)))
+    })
+  }
+
   function carregarClientesPosVenda() {
     buscarClientes(vendasEntregues.filter(v => !v.posVendaFeito)).then(renderMural)
   }
@@ -728,8 +745,8 @@ export function render(container) {
     if (alertaBot) recados.push(alertaBot)
 
     recados.push(...recadosFinanceiro(lancamentos))
-    recados.push(...recadosDesejos(desejos, estoque))
-    recados.push(...recadosApplecare(applecare, cotacaoDolar))
+    recados.push(...recadosDesejos(desejos.map(d => comContatoVivo(d, contatosVivos)), estoque))
+    recados.push(...recadosApplecare(applecare.map(c => comContatoVivo(c, contatosVivos, 'responsavel')), cotacaoDolar))
     recados.push(...recadosPosVenda(vendasEntregues, clientesPorId))
 
     aniversariantes.forEach(c => {
@@ -782,7 +799,7 @@ export function render(container) {
   // sem permissão de Compras o estoque vem vazio e nenhum aviso aparece.
   const podeDesejos = can('clientes', 'view')
   const unsubDesejos = podeDesejos ? subscribeDesejos(
-    lista => { desejos = lista; renderMural() },
+    lista => { desejos = lista; acompanharContatos(lista.filter(d => (d.status || 'aberto') === 'aberto')); renderMural() },
     err => console.error('Erro ao acompanhar desejos:', err)
   ) : null
   const unsubEstoque = podeDesejos ? subscribeEstoque(
@@ -794,7 +811,7 @@ export function render(container) {
   // renovada junto com a revisão por tempo abaixo.
   const podeApplecare = can('applecare', 'view')
   const unsubApplecare = podeApplecare ? subscribeApplecare(
-    lista => { applecare = lista; renderMural() },
+    lista => { applecare = lista; acompanharContatos(lista.filter(c => c.responsavelTipo === 'cliente' && c.status !== 'cancelado')); renderMural() },
     err => console.error('Erro ao acompanhar o Apple Care:', err)
   ) : null
   const atualizarCotacao = () => buscarCotacaoDolar().then(v => { if (v !== cotacaoDolar) { cotacaoDolar = v; renderMural() } })
@@ -814,6 +831,7 @@ export function render(container) {
     unsubDesejos?.()
     unsubEstoque?.()
     unsubApplecare?.()
+    contatosUnsub.forEach(u => u())
     clearInterval(revisaoStatus)
   }
 }
