@@ -41,6 +41,8 @@ export async function telefonesDoParticipante(sock, p) {
   return numeros
 }
 
+const canaisOrfaosJaLogados = new Set()
+
 export async function syncGroupsWithFornecedores(sock, db, { log = console.log } = {}) {
   const snap = await db.collection('fornecedores').where('comunidade', '==', true).get()
   const fornecedores = snap.docs.map(d => ({ id: d.id, ...d.data() }))
@@ -101,6 +103,15 @@ export async function syncGroupsWithFornecedores(sock, db, { log = console.log }
       atualizados++
       log(`[match-fornecedores] ✅ ${f.name}  →  ${grupo.id}  (${grupo.subject})${fotoUrl ? ' [com foto]' : ''}`)
     }
+  }
+
+  // Diagnóstico: canais de avisos que ainda não pertencem a nenhum fornecedor do groups.json
+  // (lista chega e o bot ignora em silêncio). Logado uma vez por canal a cada subida do bot.
+  for (const g of announceGroups) {
+    if (groupsJson[g.id] || canaisOrfaosJaLogados.has(g.id)) continue
+    canaisOrfaosJaLogados.add(g.id)
+    const admins = await Promise.all(g.participants.filter(p => p.admin || p.isAdmin || p.isSuperAdmin).map(p => telefonesDoParticipante(sock, p)))
+    log(`[match-fornecedores] 📭 canal sem fornecedor vinculado: "${g.subject}" (${g.id}) — admins: ${admins.flatMap(s => [...s]).join(', ') || '(telefone não resolvido)'}`)
   }
 
   if (atualizados > 0) {

@@ -12,7 +12,8 @@ export const CONDICOES = { lacrado: 'Lacrado', cpo: 'CPO', seminovo: 'Semi-novo'
 const RE_CPO = /\b(cpo|certified pre owned|recondicionad[oa]s? pela apple|recondicionad[oa]s? apple)\b/
 // vitrine, swap, open box e ASIS contam como semi-novo (aparelho já aberto/usado)
 // trade-in, marca de uso, com detalhes e sem selo: aparelho já usado (texto já normalizado).
-const RE_SEMI = /\b(semi ?novos?|seminovos?|usad[oa]s?|used|vitrine|swap|open ?box|caixa aberta|asis|as is|trade ?in|marcas? de uso|com detalhes?|sem selo)\b/
+// "Grade A / A+ / AB / B / C / D" (e 🅰️): classificação de aparelho usado — novo lacrado não tem grade.
+const RE_SEMI = /\b(semi ?novos?|seminovos?|usad[oa]s?|used|vitrine|swap|open ?box|caixa aberta|asis|as is|trade ?in|marcas? de uso|com detalhes?|sem selo)\b|\bgrade\s*[abcd]{1,2}(?![a-z0-9])/
 const RE_LACRADO = /\b(lacrad[oa]s?|sealed|novos?|new)\b/
 
 // Saúde de bateria ("bateria 92%", "90% de bateria", "bateria acima de 85%", 🔋, 🪫): lista de
@@ -26,7 +27,8 @@ export function temSaudeBateria(linha) {
 
 // Condição dita num texto (uma linha ou cabeçalho). Termos conflitantes -> null.
 export function condicaoDoTexto(texto) {
-  const t = normalizarTexto(texto)
+  // 🅰️/🅱️ (emoji de letra) viram "a"/"b" antes de normalizar — senão "GRADE 🅰️➕" vira só "grade".
+  const t = normalizarTexto((texto || '').replace(/🅰\uFE0F?/g, ' a ').replace(/🅱\uFE0F?/g, ' b '))
   if (!t) return null
   const cpo = RE_CPO.test(t), semi = RE_SEMI.test(t)
   const lacrado = RE_LACRADO.test(t.replace(/semi ?novos?/g, ' '))   // "semi novo" não é "novo"
