@@ -107,14 +107,25 @@ export function produtoLabel(pr) {
 // foi vinculada/consumida aqui. Apagar destruiria o registro real da compra;
 // em vez disso desvincula e devolve a unidade pro estoque, pra
 // reconfirmar/editar/excluir o pedido nunca fazer sumir uma compra de verdade.
-async function limparCompraEVenda(pedidoId, batch) {
+//
+// Compra antecipada (botão "Comprar", feita ANTES do pagamento do cliente) é
+// dinheiro que já saiu de verdade: ao confirmar o pagamento ela é mantida
+// (manterAntecipadas) e, se o pedido for apagado/cancelado, o aparelho volta
+// pro estoque em vez de sumir com o registro do custo.
+async function limparCompraEVenda(pedidoId, batch, { manterAntecipadas = false } = {}) {
   const [comprasSnap, vendasSnap, financeiroSnap] = await Promise.all([
     getDocs(query(collection(db, 'compras'),   where('pedidoId', '==', pedidoId))),
     getDocs(query(collection(db, 'vendas'),    where('pedidoId', '==', pedidoId))),
     getDocs(query(collection(db, 'financeiro'), where('origem.pedidoId', '==', pedidoId))),
   ])
+  const antecipadas = new Set()
   comprasSnap.docs.forEach(d => {
     const c = d.data()
+    if (c.antecipada) {
+      antecipadas.add(d.id)
+      if (!manterAntecipadas) batch.update(d.ref, { pedidoId: null, cliente: '', clienteId: null, status: 'estoque', antecipada: false })
+      return
+    }
     if (c.estoqueAplicado || c.status === 'concluido' || c.status === 'estoque') {
       batch.update(d.ref, { pedidoId: null, cliente: '', clienteId: null, status: 'estoque' })
       if (c.produtoId) batch.update(doc(db, 'produtos', c.produtoId), { estoqueAtual: increment(1) })
@@ -131,7 +142,66 @@ async function limparCompraEVenda(pedidoId, batch) {
     })
     batch.delete(d.ref)
   })
-  financeiroSnap.docs.forEach(d => batch.delete(d.ref))
+  financeiroSnap.docs.forEach(d => {
+    const o = d.data().origem
+    if (o?.tipo === 'compra' && antecipadas.has(o.id)) {
+      // O pagamento ao fornecedor aconteceu de verdade: fica (desvinculado do pedido, se ele saiu de cena).
+      if (!manterAntecipadas) batch.update(d.ref, { 'origem.pedidoId': null })
+      return
+    }
+    batch.delete(d.ref)
+  })
+}
+
+// Compra (custo/fornecedor informados) de UM item do pedido + o Pagamento ao
+// fornecedor no Financeiro (já liquidado: o dinheiro saiu na hora). Usada tanto
+// pela confirmação do pagamento quanto pelo botão "Comprar" (antecipado).
+async function lancarCompraDoItem(batch, pedido, p, item, { hoje, categoriaPagar, conta }, extra = {}) {
+  const label = produtoLabel(p)
+  const custo = parseFloat(item.custo) || 0
+  const fornecedor = (item.fornecedor || '').trim()
+  const fornecedorId = item.fornecedorId || null
+
+  const compraRef = doc(collection(db, 'compras'))
+  batch.set(compraRef, {
+    pedidoId:    pedido.id,
+    cliente:     pedido.cliente,
+    clienteId:   pedido.clienteId || null,
+    produto:     label,
+    tipo:        p.tipo || 'produto',
+    fornecedor,
+    fornecedorId,
+    custo,
+    status:      'aguardando',
+    observacoes: (item.observacoes || '').trim(),
+    criadoEm:    serverTimestamp(),
+    ...extra,
+  })
+
+  if (custo > 0) {
+    const numero = await proximoNumeroFinanceiro()
+    batch.set(doc(collection(db, 'financeiro')), {
+      numero, tipo: 'pagar',
+      descricao:       `Compra: ${label}`,
+      valor:           custo,
+      contato:         fornecedor,
+      contatoId:       fornecedorId,
+      contatoTipo:     'fornecedor',
+      categoria:       categoriaPagar,
+      conta,
+      formaPagamento:  '',
+      liquidado:       true,
+      dataVencimento:  hoje,
+      dataLiquidacao:  hoje,
+      numeroDocumento: '',
+      observacoes:     '',
+      parcela:         { numero: 1, total: 1 },
+      origem:          { tipo: 'compra', id: compraRef.id, pedidoId: pedido.id },
+      recorrencia:     null,
+      criadoEm:        serverTimestamp(),
+    })
+  }
+  return compraRef.id
 }
 
 // Gera a Compra (custo/fornecedor informados agora) de cada item — produto ou
@@ -169,6 +239,14 @@ async function criarCompraEVenda(batch, pedido, itensCompra, pagamentosPorForma)
 
   const totalItem = p => (parseFloat(p.valor) || 0) * (parseInt(p.quantidade) || 1) - (parseFloat(p.desconto) || 0)
 
+  // Compras já feitas pelo botão "Comprar" (antes do pagamento): cada uma guarda
+  // a posição do item entre os compráveis — reaproveita em vez de comprar de novo.
+  const antecipadas = new Map()
+  if (pedido.compraAntecipada) {
+    const snap = await getDocs(query(collection(db, 'compras'), where('pedidoId', '==', pedido.id)))
+    snap.docs.forEach(d => { if (d.data().antecipada) antecipadas.set(d.data().antecipadaIdx, { id: d.id, ...d.data() }) })
+  }
+
   const itensVenda = []
   // Compra vinculada a cada item compravel do pedido (na mesma ordem de
   // itensCompraveis) — persistido depois em pedido.produtos[].compraId, pra
@@ -181,6 +259,13 @@ async function criarCompraEVenda(batch, pedido, itensCompra, pagamentosPorForma)
   for (let i = 0; i < itensCompraveis.length; i++) {
     const p     = itensCompraveis[i]
     const item  = itensCompra[i] || {}
+
+    const antec = antecipadas.get(i)
+    if (antec) {
+      compraIdsPorItem.push(antec.id)
+      itensVenda.push({ produto: antec.produto || produtoLabel(p), tipo: p.tipo || 'produto', valor: totalItem(p), quantidade: parseInt(p.quantidade) || 1 })
+      continue
+    }
 
     // Aparelho já estava em estoque (comprado avulso, ex: direto de um
     // cliente) — só vincula a Compra existente ao pedido, sem criar Compra
@@ -201,49 +286,8 @@ async function criarCompraEVenda(batch, pedido, itensCompra, pagamentosPorForma)
     }
 
     const label = produtoLabel(p)
-    const custo = parseFloat(item.custo) || 0
-    const fornecedor = (item.fornecedor || '').trim()
-    const fornecedorId = item.fornecedorId || null
-
-    const compraRef = doc(collection(db, 'compras'))
-    compraIdsPorItem.push(compraRef.id)
-    batch.set(compraRef, {
-      pedidoId:    pedido.id,
-      cliente:     pedido.cliente,
-      clienteId:   pedido.clienteId || null,
-      produto:     label,
-      tipo:        p.tipo || 'produto',
-      fornecedor,
-      fornecedorId,
-      custo,
-      status:      'aguardando',
-      observacoes: (item.observacoes || '').trim(),
-      criadoEm:    serverTimestamp(),
-    })
-
-    if (custo > 0) {
-      const numero = await proximoNumeroFinanceiro()
-      batch.set(doc(collection(db, 'financeiro')), {
-        numero, tipo: 'pagar',
-        descricao:       `Compra: ${label}`,
-        valor:           custo,
-        contato:         fornecedor,
-        contatoId:       fornecedorId,
-        contatoTipo:     'fornecedor',
-        categoria:       categoriaPagar,
-        conta:           contaPagamentoAparelho,
-        formaPagamento:  '',
-        liquidado:       true,
-        dataVencimento:  hoje,
-        dataLiquidacao:  hoje,
-        numeroDocumento: '',
-        observacoes:     '',
-        parcela:         { numero: 1, total: 1 },
-        origem:          { tipo: 'compra', id: compraRef.id, pedidoId: pedido.id },
-        recorrencia:     null,
-        criadoEm:        serverTimestamp(),
-      })
-    }
+    const compraId = await lancarCompraDoItem(batch, pedido, p, item, { hoje, categoriaPagar, conta: contaPagamentoAparelho })
+    compraIdsPorItem.push(compraId)
 
     itensVenda.push({ produto: label, tipo: p.tipo || 'produto', valor: totalItem(p), quantidade: parseInt(p.quantidade) || 1 })
   }
@@ -406,7 +450,7 @@ async function criarCompraEVenda(batch, pedido, itensCompra, pagamentosPorForma)
 // os novos — cobre o caso de reconfirmação após edição, sem nunca duplicar.
 export async function confirmarPagamento(pedido, itensCompra, pagamentosPorForma) {
   const batch = writeBatch(db)
-  await limparCompraEVenda(pedido.id, batch)
+  await limparCompraEVenda(pedido.id, batch, { manterAntecipadas: !!pedido.compraAntecipada })
   const status = pagamentosPorForma?.some(pf => !pf.liquidado) ? 'pago_parcial' : 'pago'
   batch.update(doc(db, COL, pedido.id), { status, compraFeita: true, atualizadoEm: serverTimestamp() })
   await criarCompraEVenda(batch, pedido, itensCompra, pagamentosPorForma)
@@ -419,7 +463,7 @@ export async function confirmarPagamento(pedido, itensCompra, pagamentosPorForma
 // anteriores.
 export async function confirmarPagamentoSemCompra(pedido) {
   const batch = writeBatch(db)
-  await limparCompraEVenda(pedido.id, batch)
+  await limparCompraEVenda(pedido.id, batch, { manterAntecipadas: !!pedido.compraAntecipada })
   batch.update(doc(db, COL, pedido.id), { status: 'pago', compraFeita: false, atualizadoEm: serverTimestamp() })
   return batch.commit()
 }
@@ -431,10 +475,70 @@ export async function confirmarPagamentoSemCompra(pedido) {
 // registros duplicados de novo.
 export async function efetuarCompra(pedido, itensCompra, pagamentosPorForma) {
   const batch = writeBatch(db)
-  await limparCompraEVenda(pedido.id, batch)
+  await limparCompraEVenda(pedido.id, batch, { manterAntecipadas: !!pedido.compraAntecipada })
   const status = pagamentosPorForma?.some(pf => !pf.liquidado) ? 'pago_parcial' : 'pago'
   batch.update(doc(db, COL, pedido.id), { status, compraFeita: true, atualizadoEm: serverTimestamp() })
   await criarCompraEVenda(batch, pedido, itensCompra, pagamentosPorForma)
+  return batch.commit()
+}
+
+// Botão "Comprar": efetua a compra dos aparelhos ANTES do cliente pagar (o
+// pedido segue em negociação/aguardando pagamento). Gera só a Compra de cada
+// item + o Pagamento ao fornecedor; Venda, Recebimento e a Compra da troca
+// continuam sendo gerados na confirmação do pagamento, que reaproveita essas
+// compras (ver criarCompraEVenda) em vez de comprar de novo.
+export async function comprarAntesDoPagamento(pedido, itensCompra) {
+  if (pedido.compraAntecipada || pedido.compraFeita) throw new Error('Compra já efetuada.')
+  const hoje = isoLocal(new Date())
+  const operacoes = await getOperacoes()
+  const categoriaPagar = operacoes.categorias?.find(c => c.tipo === 'pagar' && c.grupo === 'Custo dos Produtos Vendidos (CMV)')?.nome
+    || operacoes.categorias?.find(c => c.tipo === 'pagar')?.nome || ''
+  const batch = writeBatch(db)
+  const compraveis = pedido.produtos.filter(p => p.tipo !== 'acessorio')
+  const compraIds = []
+  for (let i = 0; i < compraveis.length; i++) {
+    const id = await lancarCompraDoItem(batch, pedido, compraveis[i], itensCompra[i] || {},
+      { hoje, categoriaPagar, conta: 'Nubank' }, { antecipada: true, antecipadaIdx: i })
+    compraIds.push(id)
+  }
+  let k = 0
+  const produtos = pedido.produtos.map(p => (p.tipo === 'acessorio' ? p : { ...p, compraId: compraIds[k++] }))
+  batch.update(doc(db, COL, pedido.id), { produtos, compraAntecipada: true, atualizadoEm: serverTimestamp() })
+  return batch.commit()
+}
+
+// Compras antecipadas de um pedido (a tela de confirmar pagamento mostra quais
+// itens já foram comprados e não pede fornecedor/custo de novo).
+export async function listarComprasAntecipadas(pedidoId) {
+  const snap = await getDocs(query(collection(db, 'compras'), where('pedidoId', '==', pedidoId)))
+  return snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(c => c.antecipada)
+}
+
+// Cancelar pedido. Se já tinha comprado o aparelho antes do pagamento, o
+// aparelho continua com a Baruk: a Compra vira estoque (e o Pagamento ao
+// fornecedor fica, desvinculado do pedido) — nunca some o registro do custo.
+export async function cancelarPedido(pedido) {
+  const batch = writeBatch(db)
+  batch.update(doc(db, COL, pedido.id), {
+    status: 'cancelado', atualizadoEm: serverTimestamp(),
+    ...(pedido.compraAntecipada ? { compraAntecipada: deleteField() } : {}),
+  })
+  if (pedido.compraAntecipada) {
+    const [comprasSnap, financeiroSnap] = await Promise.all([
+      getDocs(query(collection(db, 'compras'),    where('pedidoId', '==', pedido.id))),
+      getDocs(query(collection(db, 'financeiro'), where('origem.pedidoId', '==', pedido.id))),
+    ])
+    const ids = new Set()
+    comprasSnap.docs.forEach(d => {
+      if (!d.data().antecipada) return
+      ids.add(d.id)
+      batch.update(d.ref, { pedidoId: null, cliente: '', clienteId: null, status: 'estoque', antecipada: false })
+    })
+    financeiroSnap.docs.forEach(d => {
+      const o = d.data().origem
+      if (o?.tipo === 'compra' && ids.has(o.id)) batch.update(d.ref, { 'origem.pedidoId': null })
+    })
+  }
   return batch.commit()
 }
 

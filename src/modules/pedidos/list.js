@@ -10,6 +10,7 @@ import { toastSuccess, toastError } from '../../shared/components/Toast.js'
 import {
   deletePedido, patchPedido, confirmarPagamento, confirmarPagamentoSemCompra, efetuarCompra,
   definirLogistica, salvarRoteiro, marcarEntregue, produtoLabel,
+  comprarAntesDoPagamento, listarComprasAntecipadas, cancelarPedido as cancelarPedidoSvc,
   normalizarFormasPagamento, temDivisaoPorForma,
 } from './service.js'
 import { isoLocal } from '../../shared/utils/periodo.js'
@@ -314,13 +315,21 @@ export function renderPedidoList(container, pedidos, { clientes, produtosCatalog
         actionsInner.appendChild(actionBtn('recibo', 'Recibo', 'btn-outline', () => abrirReciboModal(p)))
       }
 
+      // Comprar antes do cliente pagar (ex: aparelho que precisa ser comprado
+      // já na negociação). Some assim que a compra é feita — e o pagamento
+      // confirmado depois não pergunta/gera a compra de novo.
+      if (canEdit && ACTIVE_STATUSES.has(p.status) && !p.compraAntecipada && !p.compraFeita
+          && p.produtos?.some(pr => pr.tipo !== 'acessorio')) {
+        actionsInner.appendChild(actionBtn('check', 'Comprar', 'btn-outline-blue', () => abrirConfirmarPagamentoModal(p, { soCompra: true })))
+      }
+
       if (canEdit && p.status === 'negociando') {
         actionsInner.appendChild(actionBtn('arrow', 'Pagamento', 'btn-outline-blue', () => advanceStatus(p.id, 'aguardando_pagamento')))
         actionsInner.appendChild(actionBtn('x', 'Excluir', 'btn-danger-outline', () => cancelarPedido(p)))
       }
 
       if (canEdit && p.status === 'aguardando_pagamento') {
-        actionsInner.appendChild(actionBtn('check', 'Confirmar Pgto', 'btn-success', () => abrirPerguntaCompraModal(p)))
+        actionsInner.appendChild(actionBtn('check', 'Confirmar Pgto', 'btn-success', () => (p.compraAntecipada ? abrirConfirmarPagamentoModal(p) : abrirPerguntaCompraModal(p))))
         actionsInner.appendChild(actionBtn('x', 'Excluir', 'btn-danger-outline', () => cancelarPedido(p)))
       }
 
@@ -364,7 +373,11 @@ export function renderPedidoList(container, pedidos, { clientes, produtosCatalog
             const nomes = normalizarFormasPagamento(p).map(f => f.nome).filter(Boolean)
             return nomes.length ? nomes.map(iconForForma).join(' ') : '—'
           })()),
-        el('td', {}, el('span', { class: `status-badge ${meta.cls}` }, meta.label)),
+        el('td', {},
+          el('span', { class: `status-badge ${meta.cls}` }, meta.label),
+          p.compraAntecipada && !p.compraFeita && ACTIVE_STATUSES.has(p.status)
+            ? el('span', { class: 'status-badge badge-comprado', title: 'Aparelho já comprado — falta o pagamento do cliente' }, '🛒 Comprado')
+            : null),
         ...(canEdit || canDelete ? [actionsCell] : []),
       )
       tornarLinhaClicavel(row, () => abrirDetalhesPedidoModal(p))
@@ -441,17 +454,23 @@ export function renderPedidoList(container, pedidos, { clientes, produtosCatalog
       .sort((a, b) => (a.produto || '').localeCompare(b.produto || ''))
   }
 
-  function abrirConfirmarPagamentoModal(pedido, { jaConfirmado = false } = {}) {
+  function abrirConfirmarPagamentoModal(pedido, { jaConfirmado = false, soCompra = false } = {}) {
     const fornecedorNomes = fornecedores.map(f => f.box ? `${f.name} - ${f.box}` : f.name)
     const fornecedorIdPorNome = nome => fornecedores.find(f => (f.box ? `${f.name} - ${f.box}` : f.name) === nome)?.id || null
 
     openModal({
-      title: jaConfirmado ? 'Efetuar Compra' : 'Confirmar Pagamento',
+      title: soCompra ? 'Comprar' : jaConfirmado ? 'Efetuar Compra' : 'Confirmar Pagamento',
       size:  'lg',
       renderBody: (body, closeModal) => {
         mount(body, el('div', { class: 'loading' }, 'Carregando estoque...'))
 
-        buscarEstoqueDisponivel(pedido.id).then(estoqueDisponivel => {
+        // Itens já comprados antes do pagamento (botão "Comprar") não pedem
+        // fornecedor/custo de novo. No modo "Comprar" não há estoque nem pagamento.
+        Promise.all([
+          soCompra ? Promise.resolve([]) : buscarEstoqueDisponivel(pedido.id),
+          pedido.compraAntecipada ? listarComprasAntecipadas(pedido.id) : Promise.resolve([]),
+        ]).then(([estoqueDisponivel, comprasAntecipadas]) => {
+          const antecipadaPorIdx = new Map(comprasAntecipadas.map(c => [c.antecipadaIdx, c]))
           // Acessório nunca passa por aqui — o custo dele já foi pago na compra
           // em lote lançada direto em Compras, então essa tela só pergunta
           // fornecedor/custo pra aparelho e manutenção. Precisa ser a MESMA
@@ -464,7 +483,7 @@ export function renderPedidoList(container, pedidos, { clientes, produtosCatalog
           // form) — pergunta, forma por forma, se já foi pago agora ou se vai
           // pagar depois (com vencimento). Forma única não pergunta nada, vale
           // o total inteiro e já nasce paga, como sempre foi.
-          const splitValido = temDivisaoPorForma(pedido)
+          const splitValido = !soCompra && temDivisaoPorForma(pedido)
           const pagamentosPorForma = splitValido
             ? normalizarFormasPagamento(pedido).map(f => ({ nome: f.nome, valor: f.valor, liquidado: true, dataVencimento: isoLocal(new Date()) }))
             : null
@@ -499,6 +518,15 @@ export function renderPedidoList(container, pedidos, { clientes, produtosCatalog
             : el('div', {})
 
           const itemBlocks = itensCompraveis.map((p, i) => {
+            const jaComprada = antecipadaPorIdx.get(i)
+            if (jaComprada) {
+              return el('div', { class: 'form-produto-block' },
+                el('div', { class: 'form-produto-header' },
+                  el('span', { class: 'form-produto-label' }, produtoLabel(p) || `Item ${i + 1}`),
+                  el('span', { class: 'text-muted' }, `✅ Já comprado — ${jaComprada.fornecedor || 'fornecedor'} · ${brl(jaComprada.custo || 0)}`),
+                ),
+              )
+            }
             const fornAc = createAutocomplete({
               placeholder: 'Fornecedor',
               items:       fornecedorNomes,
@@ -557,7 +585,7 @@ export function renderPedidoList(container, pedidos, { clientes, produtosCatalog
                 el('span', { class: 'form-produto-label' }, produtoLabel(p) || `Item ${i + 1}`),
                 el('span', { class: 'text-muted' }, `Venda: ${brl(totalLinha)}`),
               ),
-              toggleRow,
+              soCompra ? null : toggleRow,
               compraNovaFields,
               estoqueFields,
             )
@@ -565,14 +593,17 @@ export function renderPedidoList(container, pedidos, { clientes, produtosCatalog
 
           const cancelBtn = el('button', { type: 'button', class: 'btn btn-ghost' }, 'Cancelar')
           cancelBtn.addEventListener('click', closeModal)
-          const okLabel = jaConfirmado ? 'Efetuar Compra' : 'Confirmar Pagamento'
+          const okLabel = soCompra ? 'Efetuar Compra' : jaConfirmado ? 'Efetuar Compra' : 'Confirmar Pagamento'
           const okBtn = el('button', { type: 'button', class: 'btn btn-primary' }, okLabel)
           okBtn.addEventListener('click', async () => {
-            const faltando = itens.some(it => it.estoqueCompraId ? false : (!it.fornecedor.trim() || it.custo === ''))
+            const faltando = itens.some((it, i) => antecipadaPorIdx.has(i) || it.estoqueCompraId ? false : (!it.fornecedor.trim() || it.custo === ''))
             if (faltando) { toastError('Informe fornecedor e custo de cada item (ou marque "Já em estoque" e selecione o aparelho).'); return }
             okBtn.disabled = true; okBtn.textContent = 'Aguarde...'
             try {
-              if (jaConfirmado) {
+              if (soCompra) {
+                await comprarAntesDoPagamento(pedido, itens)
+                toastSuccess('Compra efetuada. Confirme o pagamento quando o cliente pagar.')
+              } else if (jaConfirmado) {
                 await efetuarCompra(pedido, itens, pagamentosPorForma)
                 toastSuccess('Compra e venda geradas.')
               } else {
@@ -589,7 +620,11 @@ export function renderPedidoList(container, pedidos, { clientes, produtosCatalog
 
           mount(body,
             el('p', { class: 'text-muted', style: 'margin-bottom:12px;font-size:13px' },
-              'Informe o fornecedor e o custo de cada item — a compra e a venda são geradas automaticamente. Se o aparelho já estava em estoque (comprado antes, ex: direto de um cliente), marque "Já em estoque" e selecione-o em vez de lançar uma compra nova.'),
+              soCompra
+                ? 'Informe o fornecedor e o custo de cada item. Só a compra e o pagamento ao fornecedor são lançados agora — a venda e o recebimento saem quando você confirmar o pagamento do cliente.'
+                : comprasAntecipadas.length
+                  ? 'A compra dos aparelhos já foi feita — aqui só falta confirmar o pagamento do cliente (a venda e o recebimento são gerados agora).'
+                  : 'Informe o fornecedor e o custo de cada item — a compra e a venda são geradas automaticamente. Se o aparelho já estava em estoque (comprado antes, ex: direto de um cliente), marque "Já em estoque" e selecione-o em vez de lançar uma compra nova.'),
             pagamentoBlock,
             ...itemBlocks,
             el('div', { class: 'modal-footer' }, cancelBtn, okBtn)
@@ -726,7 +761,10 @@ export function renderPedidoList(container, pedidos, { clientes, produtosCatalog
       message: `Cancelar pedido de "${nomeClienteVivo(p)}"?`,
       confirmLabel: 'Cancelar pedido',
       danger: true,
-      onConfirm: () => advanceStatus(p.id, 'cancelado'),
+      onConfirm: async () => {
+        try { await cancelarPedidoSvc(p); toastSuccess('Pedido cancelado.') }
+        catch (err) { console.error(err); toastError('Erro ao cancelar pedido.') }
+      },
     })
   }
 
