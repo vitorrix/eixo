@@ -4,7 +4,7 @@ import { toastSuccess, toastError } from '../../shared/components/Toast.js'
 import {
   COLUNAS, SOURCE_META, nomeExibicao, textoUrgencia, canalDoLead, canalIcon,
   temChamadaPerdida, textoChamadaPerdida, contarTentativas, telefoneLocalDigits,
-  contatoLocalizavel, resumoAnuncio, INTERESSE_META, criarSeletorInteresse,
+  contatoLocalizavel, resumoAnuncio, instagramSemNome, INTERESSE_META, criarSeletorInteresse,
   linkContatoDireto, formatarTelefone,
 } from './constants.js'
 import {
@@ -249,7 +249,9 @@ function leadCard(lead) {
   const linkDireto = linkContatoDireto(lead)
   const tituloLink = canalDoLead(lead) === 'whatsapp'
     ? `Abrir conversa — ${sourceMeta.label}`
-    : `Abrir Direct (geral) — procure "${nomeExibicao(lead)}"`
+    : lead.igUsername
+      ? `Abrir perfil @${lead.igUsername} no Instagram`
+      : `Abrir Direct (geral) — procure "${nomeExibicao(lead)}"`
   const canalEl = linkDireto
     ? el('a', {
         class: 'lead-card-canal lead-card-canal--link',
@@ -410,7 +412,7 @@ function handleDrop(lead, targetStatus) {
 // WhatsApp e Instagram misturados nas mesmas colunas — o ícone de canal em
 // cada card (ver leadCard) já resolve a identificação. Os números separados
 // por canal ficam na aba Histórico, não aqui.
-export function renderLeadsBoard(container, leads, { onVerHistorico } = {}) {
+export function renderLeadsBoard(container, leads, { onVerHistorico, canaisAtivos } = {}) {
   const bodies = {}
   const counts = {}
 
@@ -467,14 +469,27 @@ export function renderLeadsBoard(container, leads, { onVerHistorico } = {}) {
   }
 
   const kpisWrap = el('div', {})
-  const kpis = buildKpisPorCanal(kpisWrap, leads)
+  const kpis = buildKpisPorCanal(kpisWrap, leads, { canaisAtivos })
 
-  mount(container, kpisWrap, el('div', { class: 'lead-board' }, ...colEls))
+  // Avisa quando a Meta não entregou o nome de lead do Instagram — quase
+  // sempre é o token de acesso vencido (dura 60 dias).
+  const aviso = el('div', { class: 'lead-aviso-ig' })
+  function atualizarAviso() {
+    const n = leads.filter(l => instagramSemNome(l) && ['novo', 'em_followup', 'sem_resposta'].includes(l.status)).length
+    aviso.style.display = n ? '' : 'none'
+    aviso.textContent = n
+      ? `⚠️ ${n} lead${n === 1 ? '' : 's'} do Instagram sem nome. A Meta não está entregando o nome — provavelmente o token de acesso venceu e precisa ser renovado.`
+      : ''
+  }
+
+  mount(container, aviso, kpisWrap, el('div', { class: 'lead-board' }, ...colEls))
+  atualizarAviso()
   refresh()
 
   return {
     update(newLeads) {
       leads = newLeads
+      atualizarAviso()
       refresh()
       kpis.update(leads)
     },

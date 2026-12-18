@@ -64,8 +64,19 @@ export function formatarTelefone(phone) {
 
 // Nome de exibição: prioriza o nome dado (do WhatsApp ou renomeado à mão),
 // senão cai pro telefone formatado — nunca mostra o número cru.
+// Instagram sem nome (a Meta não devolveu) mostra os últimos dígitos do id —
+// é diferente pra cada pessoa, então dois leads nunca ficam iguais na tela.
 export function nomeExibicao(lead) {
-  return lead.name || formatarTelefone(lead.phone)
+  if (lead.name) return lead.name
+  if (lead.phone) return formatarTelefone(lead.phone)
+  if (lead.igsid) return `Instagram …${String(lead.igsid).slice(-4)}`
+  return '—'
+}
+
+// Lead do Instagram que ficou sem nome nem @ (token da Meta vencido ou erro
+// na busca) — o quadro avisa a equipe em vez de deixar passar em silêncio.
+export function instagramSemNome(lead) {
+  return canalDoLead(lead) === 'instagram' && !lead.name && !lead.igUsername
 }
 
 // Pra localizar o contato de verdade fora do Eixo — telefone formatado se
@@ -75,6 +86,7 @@ export function nomeExibicao(lead) {
 // Instagram, não uma garantia). Usado no quadro (card) e no Histórico.
 export function contatoLocalizavel(lead) {
   if (lead.phone) return formatarTelefone(lead.phone)
+  if (lead.igUsername) return '@' + lead.igUsername
   if (lead.name) return '@' + lead.name.replace(/\s/g, '').toLowerCase()
   return 'Instagram Direct'
 }
@@ -101,6 +113,9 @@ export function linkContatoDireto(lead) {
     const digits = (lead.phone || '').replace(/\D/g, '')
     return digits ? `https://wa.me/${digits}` : null
   }
+  // @ real devolvido pela API (não a aproximação pelo nome): o perfil é
+  // exatamente a pessoa certa, então dá pra abrir direto nele.
+  if (lead.igUsername) return `https://www.instagram.com/${encodeURIComponent(lead.igUsername)}/`
   return 'https://www.instagram.com/direct/inbox/'
 }
 

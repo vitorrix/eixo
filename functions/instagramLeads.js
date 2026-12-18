@@ -60,18 +60,28 @@ export function extrairEventosMensagem(body) {
 // access token" pra esse tipo de token, gerado pelo fluxo "API do Instagram
 // com login do Instagram", diferente do fluxo antigo via Página do Facebook).
 // Falha aqui não pode derrubar a captura do lead — sem token configurado ou
-// qualquer erro da API, cai pro nome null (front mostra o telefone/—).
-async function buscarNomeInstagram(igsid, accessToken) {
+// qualquer erro da API, devolve null (o lead entra sem nome e o front avisa).
+// Token vencido (code 190) é o erro que já aconteceu: o token dura 60 dias e
+// ninguém renovou — por isso o log dele é bem explícito.
+export async function buscarPerfilInstagram(igsid, accessToken) {
   if (!accessToken) return null
   try {
     const url = `https://graph.instagram.com/v21.0/${igsid}?fields=name,username&access_token=${accessToken}`
     const res = await fetch(url)
     if (!res.ok) {
-      console.error('[instagram-webhook] Graph API respondeu', res.status, 'ao buscar nome do lead', igsid)
+      const corpo = await res.json().catch(() => ({}))
+      const code = corpo?.error?.code
+      console.error(
+        code === 190
+          ? '[instagram-webhook] TOKEN DO INSTAGRAM VENCIDO/INVÁLIDO — gerar um novo no painel da Meta e atualizar o secret INSTAGRAM_ACCESS_TOKEN.'
+          : `[instagram-webhook] Graph API respondeu ${res.status} ao buscar nome do lead ${igsid}`,
+        corpo?.error?.message || '',
+      )
       return null
     }
     const data = await res.json()
-    return data.name || data.username || null
+    if (!data.name && !data.username) return null
+    return { name: data.name || null, username: data.username || null }
   } catch (err) {
     console.error('[instagram-webhook] erro ao buscar nome do lead:', err)
     return null
@@ -80,18 +90,35 @@ async function buscarNomeInstagram(igsid, accessToken) {
 
 // Só grava na primeira mensagem — igual ao WhatsApp: se o lead já existe,
 // não mexe, pra não resetar status/notas/follow-up de quem já está em
-// atendimento só porque mandou outra mensagem.
+// atendimento só porque mandou outra mensagem. Única exceção: lead que
+// entrou sem nome (token vencido na hora) tenta de novo agora e completa só
+// o nome/@ — nunca sobrescreve um nome que já existe (pode ter sido
+// renomeado à mão).
 export async function capturarLeadInstagram(db, { igsid, text, adContext, accessToken }) {
   const ref = db.collection('leads').doc(`ig_${igsid}`)
   const snap = await ref.get()
-  if (snap.exists) return
+  if (snap.exists) {
+    if (!snap.data().name) {
+      const perfil = await buscarPerfilInstagram(igsid, accessToken)
+      if (perfil) {
+        await ref.update({
+          name: perfil.name || perfil.username,
+          igUsername: perfil.username,
+          updatedAt: FieldValue.serverTimestamp(),
+        })
+      }
+    }
+    return
+  }
 
-  const name = await buscarNomeInstagram(igsid, accessToken)
+  const perfil = await buscarPerfilInstagram(igsid, accessToken)
+  const name = perfil ? (perfil.name || perfil.username) : null
 
   await ref.set({
     phone: null,
     igsid,
     name,
+    igUsername: perfil?.username || null,
     source: adContext ? 'instagram_anuncio' : 'instagram_direto',
     adContext,
     firstMessageText: text,

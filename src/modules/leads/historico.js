@@ -30,7 +30,7 @@ function shortDate(ts) {
 // pra auditar todo lead que não virou negócio, seja qual for o motivo.
 const STATUS_HISTORICO = ['descartado', 'convertido', 'sem_resposta']
 
-export function renderLeadsHistorico(container, leads) {
+export function renderLeadsHistorico(container, leads, { canaisAtivos } = {}) {
   let periodo = presetRange('este-mes')
   let motivoFiltro = 'todos'
   let statusFiltro = 'todos'
@@ -60,7 +60,7 @@ export function renderLeadsHistorico(container, leads) {
   // em si mistura os dois nas mesmas colunas, mas pra saber "quanto veio de
   // cada canal" precisa contar cada um à parte. Mesmo componente do Quadro.
   const kpisWrap = el('div', {})
-  const kpis = buildKpisPorCanal(kpisWrap, [], { totalLabel: 'Total no período' })
+  const kpis = buildKpisPorCanal(kpisWrap, [], { totalLabel: 'Total no período', canaisAtivos })
 
   const sortHead = createSortableHead([
     { key: 'data',       label: 'Data' },
