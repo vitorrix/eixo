@@ -50,7 +50,7 @@ export function openModal({ title, size = 'md', renderBody, footer }) {
 }
 
 /** Modal de confirmação simples */
-export function openConfirm({ title, message, confirmLabel = 'Confirmar', danger = false, onConfirm }) {
+export function openConfirm({ title, message, confirmLabel = 'Confirmar', danger = false, focarConfirmar = false, onConfirm }) {
   openModal({
     title,
     size: 'sm',
@@ -74,6 +74,10 @@ export function openConfirm({ title, message, confirmLabel = 'Confirmar', danger
       })
 
       footerEl.append(cancelBtn, confirmBtn)
+
+      // focarConfirmar: o Enter já confirma (botão principal com foco) — pra ações
+      // rápidas e repetitivas, como remover lead na lixeira do quadro.
+      if (focarConfirmar) requestAnimationFrame(() => confirmBtn.focus())
     },
   })
 }

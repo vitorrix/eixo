@@ -192,6 +192,7 @@ function botaoRemover(lead) {
       message: `"${nomeExibicao(lead)}" some do quadro e não entra no Histórico — use só pra contato que não vale nem triar (mensagem vazia, teste, engano).`,
       confirmLabel: 'Remover',
       danger: true,
+      focarConfirmar: true, // lixeira + Enter já remove
       onConfirm: async () => {
         try { await removerLead(lead.id) }
         catch (err) { console.error(err); toastError('Erro ao remover.') }
