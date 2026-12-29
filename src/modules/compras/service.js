@@ -1,6 +1,6 @@
 import {
   collection, addDoc, updateDoc, deleteDoc, deleteField,
-  doc, onSnapshot, query, orderBy, where, getDocs, serverTimestamp, writeBatch, increment,
+  doc, onSnapshot, query, orderBy, where, getDocs, serverTimestamp, writeBatch, increment, Timestamp,
 } from 'firebase/firestore'
 import { db } from '../../firebase.js'
 import { getOperacoes, proximoNumeroFinanceiro } from '../configuracoes/service.js'
@@ -12,14 +12,14 @@ const COL = 'compras'
 // vir de Pedido) — mesma lógica do Pedido (criarCompraEVenda), só que sem
 // pedidoId na origem. Compra lançada aqui já é uma compra fechada (não existe
 // "aguardando" nesse formulário), então o pagamento já nasce liquidado, com
-// vencimento/liquidação hoje. Sem forma de pagamento escolhida ou custo zerado
+// vencimento/liquidação na data da compra. Sem forma de pagamento escolhida ou custo zerado
 // (brinde/erro), não lança nada.
-async function gerarPagamentoCompra(compraId, { custo, produto, fornecedor, fornecedorId, cliente, clienteId, formaPagamento }) {
+async function gerarPagamentoCompra(compraId, { custo, produto, fornecedor, fornecedorId, cliente, clienteId, formaPagamento, data }) {
   if (!(custo > 0) || !formaPagamento) return null
   const operacoes = await getOperacoes()
   const categoriaPagar = operacoes.categorias?.find(c => c.tipo === 'pagar' && c.grupo === 'Custo dos Produtos Vendidos (CMV)')?.nome
   const conta = operacoes.formasPagamento?.find(f => f.nome === formaPagamento)?.contaPadrao || ''
-  const hoje = isoLocal(new Date())
+  const dia = data || isoLocal(new Date())
   const numero = await proximoNumeroFinanceiro()
   return {
     numero, tipo: 'pagar',
@@ -32,8 +32,8 @@ async function gerarPagamentoCompra(compraId, { custo, produto, fornecedor, forn
     conta,
     formaPagamento,
     liquidado:       true,
-    dataVencimento:  hoje,
-    dataLiquidacao:  hoje,
+    dataVencimento:  dia,
+    dataLiquidacao:  dia,
     numeroDocumento: '',
     observacoes:     '',
     parcela:         { numero: 1, total: 1 },
@@ -104,7 +104,11 @@ export async function createComprasEmLote(comum, linhas) {
     cliente:         (comum.cliente || '').trim(),
     clienteId:       comum.clienteId || null,
     pedidoId:        null,
-    criadoEm:        serverTimestamp(),
+    // Compra retroativa grava o dia escolhido (meio-dia local, pra fuso não
+    // virar o dia); a de hoje mantém o horário do servidor.
+    criadoEm:        comum.data && comum.data !== isoLocal(new Date())
+      ? Timestamp.fromDate(new Date(`${comum.data}T12:00:00`))
+      : serverTimestamp(),
   }
 
   if (linhas.length > 1) {
@@ -130,7 +134,7 @@ export async function createComprasEmLote(comum, linhas) {
         if (i.produtoId) batch.update(doc(db, 'produtos', i.produtoId), { estoqueAtual: increment(i.quantidade) })
       })
     }
-    const pagamento = await gerarPagamentoCompra(ref.id, { custo: custoTotal, produto: produtoLabel, fornecedor: base.fornecedor, fornecedorId: base.fornecedorId, cliente: base.cliente, clienteId: base.clienteId, formaPagamento: comum.formaPagamento })
+    const pagamento = await gerarPagamentoCompra(ref.id, { custo: custoTotal, produto: produtoLabel, fornecedor: base.fornecedor, fornecedorId: base.fornecedorId, cliente: base.cliente, clienteId: base.clienteId, formaPagamento: comum.formaPagamento, data: comum.data })
     if (pagamento) batch.set(doc(collection(db, 'financeiro')), pagamento)
     return batch.commit()
   }
@@ -151,7 +155,7 @@ export async function createComprasEmLote(comum, linhas) {
   if (jaRecebida && l.produtoId) {
     batch.update(doc(db, 'produtos', l.produtoId), { estoqueAtual: increment(quantidade) })
   }
-  const pagamento = await gerarPagamentoCompra(ref.id, { custo: custoLinha, produto: produtoLinha, fornecedor: base.fornecedor, fornecedorId: base.fornecedorId, cliente: base.cliente, clienteId: base.clienteId, formaPagamento: comum.formaPagamento })
+  const pagamento = await gerarPagamentoCompra(ref.id, { custo: custoLinha, produto: produtoLinha, fornecedor: base.fornecedor, fornecedorId: base.fornecedorId, cliente: base.cliente, clienteId: base.clienteId, formaPagamento: comum.formaPagamento, data: comum.data })
   if (pagamento) batch.set(doc(collection(db, 'financeiro')), pagamento)
   return batch.commit()
 }

@@ -13,7 +13,7 @@ import { createSortableHead } from '../../shared/components/SortableHead.js'
 import { createFullPageSwitcher } from '../../shared/components/FullPageForm.js'
 import { createPeriodoPicker } from '../../shared/components/PeriodoPicker.js'
 import { toolbarCard, searchWithIcon, toolbarMeta } from '../../shared/components/ToolbarCard.js'
-import { presetRange } from '../../shared/utils/periodo.js'
+import { presetRange, isoLocal } from '../../shared/utils/periodo.js'
 import { buildNomeMap, nomeVivo } from '../../shared/utils/nomeVivo.js'
 
 const STATUS_META = {
@@ -413,6 +413,11 @@ export function renderComprasList(container, compras, { fornecedores, produtosCa
         fornAc.el.style.width = '100%'
         fornAc.el.addEventListener('input', atualizarClienteSelecionado)
 
+        // Data da compra — vem com hoje; dá pra voltar no tempo (retroativa).
+        const hoje = isoLocal(new Date())
+        const dataInp = el('input', { type: 'date', max: hoje })
+        dataInp.value = hoje
+
         // "Aguardando" não aparece aqui — só nasce do fluxo de Pedidos (esperando
         // troca/entrega). Lançamento manual já é uma compra fechada: ou vai pro
         // estoque (padrão), ou já nasce concluída (raro, mas possível). Mesmo
@@ -447,10 +452,13 @@ export function renderComprasList(container, compras, { fornecedores, produtosCa
         okBtn.addEventListener('click', async () => {
           const validos = getItens().filter(it => it.produto.trim())
           if (!validos.length) { toastError('Adicione ao menos um produto.'); return }
+          const data = dataInp.value
+          if (!data || data > hoje) { toastError('Informe a data da compra (até hoje).'); return }
           okBtn.disabled = true
           try {
             await createComprasEmLote(
               {
+                data,
                 fornecedor:   clienteSelecionado ? '' : fornAc.getValue(),
                 fornecedorId: fornecedorSelecionado?.id || null,
                 cliente:      clienteSelecionado ? clienteSelecionado.name : '',
@@ -466,7 +474,10 @@ export function renderComprasList(container, compras, { fornecedores, produtosCa
                 custo:      (parseFloat(it.custoUnit) || 0) * (parseInt(it.quantidade) || 1),
               }))
             )
-            toastSuccess('Compra criada.')
+            // Fora do período filtrado a compra não aparece na lista — avisa.
+            toastSuccess(data >= periodo.de && data <= periodo.ate
+              ? 'Compra criada.'
+              : `Compra criada em ${data.split('-').reverse().join('/')}. Mude o período para vê-la.`)
             closeModal()
           } catch (err) {
             console.error(err)
@@ -477,6 +488,7 @@ export function renderComprasList(container, compras, { fornecedores, produtosCa
 
         mount(body,
           el('div', { class: 'form-grid' },
+            el('div', { class: 'field' }, el('label', {}, 'Data da compra'), dataInp),
             el('div', { class: 'field field-full' }, el('label', {}, 'Fornecedor ou cliente'), fornAc.el),
           ),
           el('div', { class: 'form-produto-header' },
